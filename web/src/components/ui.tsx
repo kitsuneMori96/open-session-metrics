@@ -141,7 +141,7 @@ export function ScrollBox({
           className={clsx(
             // The rail rides the card's own edge, past the body's padding, so it reads
             // as part of the panel rather than as furniture inside the list.
-            "pointer-events-none absolute inset-y-0 -right-1.5 w-[2px] transition-opacity duration-200",
+            "pointer-events-none absolute inset-y-0 -right-1.5 w-[2px] transition-opacity duration-[170ms]",
             hot ? "opacity-100" : "opacity-0",
           )}
         >
