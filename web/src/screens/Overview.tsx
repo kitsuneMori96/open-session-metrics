@@ -68,7 +68,8 @@ export default function Overview() {
    * before the first frame — no flicker from class to model after the paint.
    */
   const scope = useScope();
-  const classes = (scope.active?.tokenClasses ?? useStatus().data?.tokenClasses) !== false;
+  const status = useStatus();
+  const classes = (scope.active?.tokenClasses ?? status.data?.tokenClasses) !== false;
   const [picked, setPicked] = useState<Split | null>(null);
   const split: Split = picked && (picked !== "class" || classes) ? picked : classes ? "class" : "model";
   const [muted, setMuted] = useState<Set<string>>(new Set());
