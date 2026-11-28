@@ -239,6 +239,9 @@ async function main() {
     );
   } finally {
     server.close();
+    // Windows: the store keeps a module-level reader open, so the directory
+    // cannot be deleted until it is closed.
+    (await import("../metrics/store")).closeReader();
     rmSync(dir, { recursive: true, force: true });
   }
 

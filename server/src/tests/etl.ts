@@ -956,6 +956,9 @@ async function main() {
   rr.close();
 
   console.log(failures ? `\n${failures} check(s) failed` : "\nall ETL checks passed");
+  // The metrics store keeps a module-level reader open; Windows refuses to
+  // delete the directory while any handle inside it is live.
+  (await import("../metrics/store")).closeReader();
   rmSync(dir, { recursive: true, force: true });
   process.exit(failures ? 1 : 0);
 }

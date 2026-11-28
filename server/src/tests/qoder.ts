@@ -905,6 +905,9 @@ async function main() {
   migrated.close();
   multi.close();
   console.log(failures ? `\n${failures} check(s) failed` : "\nall qoder checks passed");
+  // Windows: the store keeps a module-level reader open, so the directory
+  // cannot be deleted until it is closed.
+  (await import("../metrics/store")).closeReader();
   rmSync(dir, { recursive: true, force: true });
   process.exit(failures ? 1 : 0);
 }
