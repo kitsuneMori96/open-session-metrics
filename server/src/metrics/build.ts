@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { BUCKET_MS, type SourceKind } from "../config";
 import { type SrcTurn, type SrcSession, type SrcTool, type SrcPart, type SourceLike } from "../source";
 import { openSource } from "../source-select";
-import { getMetaNumber, initSchema, setMeta } from "./schema";
+import { ETL_VERSION, getMetaNumber, initSchema, setMeta } from "./schema";
 import { catalogKey, loadCatalog, type Catalog } from "./catalog";
 import { ensureRollups, refreshRollups } from "./rollup";
 
@@ -752,6 +752,7 @@ export async function build(
       setMeta(db, "sourceMaxTime", String(src.maxMessageTime()));
       setMeta(db, "materializedAt", String(Date.now()));
       setMeta(db, "bucketMs", String(BUCKET_MS));
+      setMeta(db, "etlVersion", String(ETL_VERSION));
       setMeta(db, "mode", mode);
       db.exec("COMMIT");
     } catch (e) {

@@ -290,6 +290,8 @@ export class SourceReader implements SourceLike {
   readonly path: string;
   private db: DatabaseSync;
   readonly schema: "v1" | "v2";
+  /** v2 grew a separate part table; older v2 rows still inline their parts in `data.content`. */
+  private readonly hasPartStream: boolean;
 
   constructor(dbPath: string) {
     this.path = dbPath;
@@ -301,6 +303,9 @@ export class SourceReader implements SourceLike {
       ? (this.db.prepare("SELECT COUNT(*) AS c FROM session_v2").get() as { c: number }).c
       : 0;
     this.schema = rows > 0 ? "v2" : "v1";
+    this.hasPartStream = !!this.db
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='session_part'")
+      .get();
   }
 
   close() {
@@ -451,7 +456,9 @@ export class SourceReader implements SourceLike {
         ? `WHERE session_id IN (${[...sessionIds].map(() => "?").join(",")}) AND `
         : "WHERE ";
       const args = sessionIds ? [...sessionIds] : [];
-      rows = this.db.prepare(`${where}data LIKE '%"patch"%'`).all(...args) as any[];
+      rows = this.db
+        .prepare(`SELECT session_id, data FROM part ${where}data LIKE '%"patch"%'`)
+        .all(...args) as any[];
     } catch {
       return out;
     }
@@ -468,6 +475,35 @@ export class SourceReader implements SourceLike {
     return out;
   }
 
+  /**
+   * Parts appended to `session_part` (v2's newer writer) keyed by message id, ordered by
+   * `ordinal` so text/reasoning/tool interleaving matches the transcript. The JSON payload
+   * uses the same shape as an inline `data.content` item, with the part time lifted from
+   * the row (`time_created`) when the payload omits it.
+   */
+  private loadSessionParts(ids: string[]): Map<string, any[]> {
+    const out = new Map<string, any[]>();
+    if (!this.hasPartStream || !ids.length) return out;
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500);
+      const ph = chunk.map(() => "?").join(",");
+      const rows = this.db
+        .prepare(
+          `SELECT message_id, time_created, data FROM session_part WHERE message_id IN (${ph}) ORDER BY message_id, ordinal`,
+        )
+        .all(...chunk) as any[];
+      for (const row of rows) {
+        const d = parse(row.data);
+        if (!d) continue;
+        if (!d.time) d.time = { created: row.time_created };
+        const list = out.get(String(row.message_id)) ?? [];
+        list.push(d);
+        out.set(String(row.message_id), list);
+      }
+    }
+    return out;
+  }
+
   private turnsV2(sessionIds?: Set<string>): SrcTurn[] {
     const where = sessionIds ? `WHERE session_id IN (${[...sessionIds].map(() => "?").join(",")})` : "";
     const args = sessionIds ? [...sessionIds] : [];
@@ -476,6 +512,8 @@ export class SourceReader implements SourceLike {
         `SELECT id, session_id, seq, type, time_created, time_updated, data FROM session_message ${where} ORDER BY time_created ASC, seq ASC`,
       )
       .all(...args) as any[];
+
+    const partsByMsg = this.loadSessionParts(rows.map((r) => String(r.id)));
 
     const out: SrcTurn[] = [];
     for (const row of rows) {
@@ -486,7 +524,9 @@ export class SourceReader implements SourceLike {
         continue;
 
       const isUser = type === "user";
-      const content = Array.isArray(d.content) ? d.content : [];
+      // Newer writers keep `content: []` on the message and append parts to `session_part`;
+      // reading only the inline array silently turns every tool call of those sessions into zero.
+      const content = partsByMsg.get(String(row.id)) ?? (Array.isArray(d.content) ? d.content : []);
       const tools: SrcTool[] = [];
       const parts: SrcPart[] = [];
       let text = "";

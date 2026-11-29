@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { DATA_DIR, SOURCE_KIND, metricsDbPath, type SourceKind } from "../config";
 import { build, type BuildReport } from "./build";
-import { openMetrics, getMeta, getMetaNumber, setMeta, SCHEMA_SIG } from "./schema";
+import { openMetrics, getMeta, getMetaNumber, setMeta, SCHEMA_SIG, ETL_VERSION } from "./schema";
 import { openSource } from "../source-select";
 
 /**
@@ -94,10 +94,11 @@ export async function rebuild(
   return incrementalRebuild(kind);
 }
 
-/** True when the store was written by a build with a different table layout. */
+/** True when the store was written by a build with a different table layout or extractor. */
 function schemaStale(kind: SourceKind): boolean {
   try {
-    return getMeta(current(kind), "schemaSig") !== SCHEMA_SIG;
+    const db = current(kind);
+    return getMeta(db, "schemaSig") !== SCHEMA_SIG || getMeta(db, "etlVersion") !== String(ETL_VERSION);
   } catch {
     return true;
   }

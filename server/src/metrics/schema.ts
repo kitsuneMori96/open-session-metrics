@@ -163,6 +163,14 @@ export function ensureIndexes(db: DatabaseSync) {
  */
 export const SCHEMA_SIG = fingerprint(SCHEMA);
 
+/**
+ * Bumped when the *reader* starts extracting rows it used to miss (for example v2 parts
+ * that moved out of `session_message.data` into `session_part`). The table layout does not
+ * change, so `SCHEMA_SIG` cannot notice — without this, a store built before the fix keeps
+ * reporting zero tool calls for those sessions until someone asks for a manual rebuild.
+ */
+export const ETL_VERSION = 2;
+
 function fingerprint(text: string): string {
   let h = 2166136261;
   for (let i = 0; i < text.length; i++) {
