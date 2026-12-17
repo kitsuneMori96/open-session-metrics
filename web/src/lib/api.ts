@@ -132,6 +132,7 @@ export interface TokenTotals {
 
 export interface Totals extends TokenTotals {
   cost: number;
+  cny: number;
   turns: number;
   tools: number;
   errors: number;
@@ -176,6 +177,7 @@ export interface ModelRow {
   input: number;
   output: number;
   cost: number;
+  cny: number;
   sessions: number;
 }
 
@@ -185,6 +187,7 @@ export interface ProjectRow {
   turns: number;
   tokens: number;
   cost: number;
+  cny: number;
   tools: number;
   errors: number;
 }
@@ -207,6 +210,7 @@ export interface AgentRow {
   turns: number;
   tokens: number;
   cost: number;
+  cny: number;
   sessions: number;
   tools: number;
   errors: number;
@@ -227,6 +231,7 @@ export interface SessionRow {
   cacheRead: number;
   cacheWrite: number;
   cost: number;
+  cny: number;
   turns: number;
   tools: number;
   errors: number;
@@ -261,6 +266,7 @@ export interface SessionTotals {
   sessions: number;
   tokens: number;
   cost: number;
+  cny: number;
   turns: number;
   tools: number;
   errors: number;
@@ -289,6 +295,7 @@ export interface Dashboard {
   kpis: {
     tokens: Kpi;
     cost: Kpi;
+    cny: Kpi;
     turns: Kpi;
     tools: Kpi;
     errors: Kpi;
@@ -320,7 +327,7 @@ export interface ToolDetail {
 }
 
 export interface Facets {
-  projects: { project: string; sessions: number; tokens: number; cost: number; updated: number }[];
+  projects: { project: string; sessions: number; tokens: number; cost: number; cny: number; updated: number }[];
   models: { id: string; label: string; calls: number; first: number }[];
   agents: { agent: string; calls: number }[];
   tools: { name: string; calls: number }[];
@@ -373,6 +380,7 @@ export interface Turn {
   completed: number | null;
   tokens: { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number };
   cost: number;
+  cny: number;
   durMs: number;
   finish: string | null;
   tools: number;
@@ -407,6 +415,7 @@ export interface Transcript {
     created: number;
     updated: number;
     cost: number;
+    cny: number;
     firstPrompt: string | null;
   };
   turns: Turn[];

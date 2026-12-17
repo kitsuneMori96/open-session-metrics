@@ -643,6 +643,7 @@ async function main() {
     CREATE TABLE turns (
       id TEXT PRIMARY KEY, session_id TEXT, role TEXT, created INTEGER, completed INTEGER,
       input INTEGER, output INTEGER, cache_read INTEGER, cache_write INTEGER, cost REAL,
+      cost_cny REAL DEFAULT 0,
       tool_calls INTEGER, tool_errors INTEGER, context_window INTEGER
     );
   `);
@@ -661,13 +662,14 @@ async function main() {
       T0 + tokens - T0,
     );
     for (let i = 0; i < turns; i++) {
-      pg.prepare("INSERT INTO turns VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)").run(
+      pg.prepare("INSERT INTO turns VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(
         `${id}_t${i}`,
         id,
         "assistant",
         T0 + i,
         T0 + i + 500,
         tokens,
+        0,
         0,
         0,
         0,
@@ -793,6 +795,7 @@ async function main() {
       dur_ms INTEGER, provider TEXT, chars INTEGER, project TEXT, model TEXT,
       agent TEXT, input INTEGER, output INTEGER,
       reasoning INTEGER, cache_read INTEGER, cache_write INTEGER, cost REAL, finish TEXT,
+      cost_cny REAL DEFAULT 0,
       fill REAL, context_window INTEGER, tool_calls INTEGER, tool_errors INTEGER,
       additions INTEGER, deletions INTEGER, write_lines INTEGER, day INTEGER, hour INTEGER, bucket INTEGER
     );
@@ -815,7 +818,7 @@ async function main() {
     const d = new Date(at);
     d.setHours(0, 0, 0, 0);
     const turnId = `${sid}_${at}`;
-    rr.prepare(`INSERT INTO turns VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    rr.prepare(`INSERT INTO turns VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       turnId,
       sid,
       "assistant",
@@ -834,6 +837,7 @@ async function main() {
       0,
       0.01,
       at % 3 === 0 ? "length" : "stop",
+      0,
       0.42,
       128000,
       1,

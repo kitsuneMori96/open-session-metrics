@@ -12,9 +12,10 @@ import { TOKEN_CLASSES } from "../lib/chart";
 import {
   ago,
   clockSec,
+  costLabel,
+  costOrFree,
   dur,
   fullStamp,
-  costLabel,
   int,
   pct,
   pctInt,
@@ -24,6 +25,9 @@ import {
   tok,
   usd,
   usdPerM,
+  yuan,
+  yuanPerM,
+  yuanPerMLabel,
 } from "../lib/format";
 import { modelColor } from "../lib/format";
 import { useSlice, useSliceHref } from "../lib/slice";
@@ -67,6 +71,7 @@ export default function SessionDetail() {
     let cacheRead = 0;
     let cacheWrite = 0;
     let cost = 0;
+    let cny = 0;
     let tools = 0;
     let errors = 0;
     let additions = 0;
@@ -84,6 +89,7 @@ export default function SessionDetail() {
       cacheRead += t.tokens.cacheRead;
       cacheWrite += t.tokens.cacheWrite;
       cost += t.cost;
+      cny += t.cny;
       tools += t.tools;
       errors += t.errors;
       additions += t.additions;
@@ -111,6 +117,7 @@ export default function SessionDetail() {
       cacheWrite,
       total: input + output + cacheRead + cacheWrite,
       cost,
+      cny,
       tools,
       errors,
       additions,
@@ -140,6 +147,7 @@ export default function SessionDetail() {
           cacheWrite,
           total: input + output + cacheRead + cacheWrite,
           cost: t.cost,
+          cny: t.cny,
           turns: 1,
           tools: t.tools,
           errors: t.errors,
@@ -250,13 +258,28 @@ export default function SessionDetail() {
             <Stat label="reasoning" value={tok(stats.reasoning)} labelWidth={92} />
             <Stat label="cache read" value={tok(stats.cacheRead)} labelWidth={92} />
             <Stat label="cache write" value={tok(stats.cacheWrite)} labelWidth={92} />
-            <Stat
-              label={costLabel()}
-              value={stats.cost > 0 ? usd(stats.cost) : "free"}
-              tone="good"
-              labelWidth={92}
-            />
-            <Stat label={perMLabel()} value={usdPerM(stats.cost, stats.total)} tone="faint" labelWidth={92} />
+            {(stats.cost > 0 || stats.cny === 0) && (
+              <Stat
+                label={costLabel()}
+                value={stats.cost > 0 ? usd(stats.cost) : "free"}
+                tone="good"
+                labelWidth={92}
+              />
+            )}
+            {stats.cny > 0 && (
+              <Stat label="nikoapi ¥" value={yuan(stats.cny)} tone="good" labelWidth={92} />
+            )}
+            {stats.cost > 0 && (
+              <Stat label={perMLabel()} value={usdPerM(stats.cost, stats.total)} tone="faint" labelWidth={92} />
+            )}
+            {stats.cny > 0 && (
+              <Stat
+                label={yuanPerMLabel()}
+                value={yuanPerM(stats.cny, stats.total)}
+                tone="faint"
+                labelWidth={92}
+              />
+            )}
           </Panel>
 
           <Panel title="shape">
@@ -387,6 +410,7 @@ export default function SessionDetail() {
               tipExtra={(b, i) => [
                 { label: "turn", value: `#${i + 1}` },
                 { label: "model", value: shortModel(turns[i]?.model ?? "") },
+                ...(b.cny > 0 ? [{ label: "nikoapi ¥", value: yuan(b.cny) }] : []),
                 { label: "cost", value: usd(b.cost) },
                 { label: "duration", value: dur(turns[i]?.durMs ?? 0) },
               ]}
@@ -459,11 +483,17 @@ export default function SessionDetail() {
 
           <Panel
             title="spend per turn"
-            right={<Sparkline values={turns.map((t) => t.cost)} color="var(--color-good)" height={16} />}
+            right={
+              <Sparkline
+                values={turns.map((t) => (stats.cost > 0 ? t.cost : t.cny))}
+                color="var(--color-good)"
+                height={16}
+              />
+            }
           >
             <div className="tape text-ink-faint">
               {(() => {
-                const billed = turns.filter((t) => t.cost > 0).length;
+                const billed = turns.filter((t) => t.cost > 0 || t.cny > 0).length;
                 const free = turnCount - billed;
                 if (billed === 0) return `every one of the ${turnCount} turns ran on a free model`;
                 if (free === 0) return `all ${turnCount} turns were billed`;
@@ -484,7 +514,7 @@ export default function SessionDetail() {
         info={
           <>
             window {label} · {int(turnCount)} turns · {tok(stats.total)} tokens ·{" "}
-            {stats.cost > 0 ? usd(stats.cost) : "free"}
+            {costOrFree(stats.cost, stats.cny)}
           </>
         }
       />

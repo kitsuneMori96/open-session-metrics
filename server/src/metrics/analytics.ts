@@ -66,6 +66,7 @@ export interface Totals {
   cacheWrite: number;
   total: number;
   cost: number;
+  cny: number;
   turns: number;
   tools: number;
   errors: number;
@@ -87,6 +88,7 @@ const ZERO: Totals = {
   cacheWrite: 0,
   total: 0,
   cost: 0,
+  cny: 0,
   turns: 0,
   tools: 0,
   errors: 0,
@@ -152,6 +154,7 @@ function totalsOf(db: DatabaseSync, slice: Slice): Totals {
     .prepare(
       `SELECT SUM(input) i, SUM(output) o, SUM(reasoning) r,
               SUM(cache_read) cr, SUM(cache_write) cw, SUM(cost) cost,
+              SUM(COALESCE(cost_cny,0)) cny,
               SUM(turns) calls, SUM(tools) tools, SUM(tool_errors) errors,
               COUNT(DISTINCT session_id) sessions,
               SUM(additions) adds, SUM(deletions) dels, SUM(write_lines) writes
@@ -171,6 +174,7 @@ function totalsOf(db: DatabaseSync, slice: Slice): Totals {
     cacheWrite,
     total: input + output + cacheRead + cacheWrite,
     cost: num(r?.cost),
+    cny: num(r?.cny),
     turns: num(r?.calls),
     tools: num(r?.tools),
     errors: num(r?.errors),
@@ -271,6 +275,7 @@ interface Cell {
   cr: number;
   cw: number;
   cost: number;
+  cny: number;
   calls: number;
   tools: number;
   errors: number;
@@ -317,6 +322,7 @@ function seriesOf(db: DatabaseSync, slice: Slice, gran: Granularity): Series {
       `SELECT ${key} k, model,
               SUM(input) i, SUM(output) o, SUM(reasoning) r,
               SUM(cache_read) cr, SUM(cache_write) cw, SUM(cost) cost,
+              SUM(COALESCE(cost_cny,0)) cny,
               SUM(turns) calls, SUM(tools) tools, SUM(tool_errors) errors,
               SUM(additions) adds, SUM(deletions) dels, SUM(write_lines) writes
        FROM (${src.sql}) t
@@ -357,6 +363,7 @@ function seriesOf(db: DatabaseSync, slice: Slice, gran: Granularity): Series {
     b.cacheWrite += cacheWrite;
     b.total += total;
     b.cost += num(c.cost);
+    b.cny += num(c.cny);
     b.turns += num(c.calls);
     b.tools += num(c.tools);
     b.errors += num(c.errors);
@@ -401,6 +408,7 @@ export interface ModelRow {
   input: number;
   output: number;
   cost: number;
+  cny: number;
   sessions: number;
 }
 
@@ -412,6 +420,7 @@ function modelsOf(db: DatabaseSync, slice: Slice): ModelRow[] {
       `SELECT model id, SUM(turns) calls,
               SUM(input+output+cache_read+cache_write) tokens,
               SUM(input) input, SUM(output) output, SUM(cost) cost,
+              SUM(COALESCE(cost_cny,0)) cny,
               COUNT(DISTINCT session_id) sessions
        FROM (${src.sql}) t GROUP BY model ORDER BY tokens DESC`,
     )
@@ -423,6 +432,7 @@ function modelsOf(db: DatabaseSync, slice: Slice): ModelRow[] {
     input: num(r.input),
     output: num(r.output),
     cost: num(r.cost),
+    cny: num(r.cny),
     sessions: num(r.sessions),
   }));
 }
@@ -433,6 +443,7 @@ export interface ProjectRow {
   turns: number;
   tokens: number;
   cost: number;
+  cny: number;
   tools: number;
   errors: number;
 }
@@ -444,6 +455,7 @@ function projectsOf(db: DatabaseSync, slice: Slice): ProjectRow[] {
     .prepare(
       `SELECT project, COUNT(DISTINCT session_id) sessions, SUM(turns) turns,
               SUM(input+output+cache_read+cache_write) tokens, SUM(cost) cost,
+              SUM(COALESCE(cost_cny,0)) cny,
               SUM(tools) tools, SUM(tool_errors) errors
        FROM (${src.sql}) t GROUP BY project ORDER BY tokens DESC`,
     )
@@ -454,6 +466,7 @@ function projectsOf(db: DatabaseSync, slice: Slice): ProjectRow[] {
     turns: num(r.turns),
     tokens: num(r.tokens),
     cost: num(r.cost),
+    cny: num(r.cny),
     tools: num(r.tools),
     errors: num(r.errors),
   }));
@@ -464,6 +477,7 @@ export interface AgentRow {
   turns: number;
   tokens: number;
   cost: number;
+  cny: number;
   sessions: number;
   tools: number;
   errors: number;
@@ -481,6 +495,7 @@ function agentsOf(db: DatabaseSync, slice: Slice): AgentRow[] {
     .prepare(
       `SELECT agent, SUM(turns) turns,
               SUM(input+output+cache_read+cache_write) tokens, SUM(cost) cost,
+              SUM(COALESCE(cost_cny,0)) cny,
               COUNT(DISTINCT session_id) sessions,
               SUM(tools) tools, SUM(tool_errors) errors
        FROM (${src.sql}) t GROUP BY agent ORDER BY tokens DESC`,
@@ -491,6 +506,7 @@ function agentsOf(db: DatabaseSync, slice: Slice): AgentRow[] {
     turns: num(r.turns),
     tokens: num(r.tokens),
     cost: num(r.cost),
+    cny: num(r.cny),
     sessions: num(r.sessions),
     tools: num(r.tools),
     errors: num(r.errors),
@@ -606,6 +622,7 @@ export interface SessionRow {
   cacheRead: number;
   cacheWrite: number;
   cost: number;
+  cny: number;
   turns: number;
   tools: number;
   errors: number;
@@ -633,7 +650,7 @@ function sessionAgg(db: DatabaseSync, slice: Slice): { sql: string; args: unknow
                        COALESCE(s.agent,'main') agent, COALESCE(s.model,'') model,
                        COALESCE(s.created,0) created, COALESCE(s.updated,0) updated,
                        COALESCE(s.first_prompt,'') prompt, COALESCE(s.peak_fill,0) peak,
-                       a.i i, a.o o, a.cr cr, a.cw cw, a.tokens tokens, a.cost cost, a.turns turns,
+                       a.i i, a.o o, a.cr cr, a.cw cw, a.tokens tokens, a.cost cost, a.cny cny, a.turns turns,
                        a.tools tools, a.errors errors, a.span span, COALESCE(s.msg_span_ms,0) msgspan,
                        a.win win, a.ctx ctx
                   FROM (`;
@@ -643,7 +660,8 @@ function sessionAgg(db: DatabaseSync, slice: Slice): { sql: string; args: unknow
     return {
       args: src.args,
       sql: `${meta}SELECT session_id id, SUM(input) i, SUM(output) o, SUM(cache_read) cr, SUM(cache_write) cw,
-                   SUM(input+output+cache_read+cache_write) tokens, SUM(cost) cost, SUM(turns) turns,
+                   SUM(input+output+cache_read+cache_write) tokens, SUM(cost) cost,
+                   SUM(COALESCE(cost_cny,0)) cny, SUM(turns) turns,
                    SUM(tools) tools, SUM(tool_errors) errors,
                    MAX(ended) - MIN(created) span, MAX(win) win,
                    SUM(input+cache_read+cache_write) * 1.0 /
@@ -659,7 +677,7 @@ function sessionAgg(db: DatabaseSync, slice: Slice): { sql: string; args: unknow
     sql: `${meta}SELECT t.session_id id, SUM(t.input) i, SUM(t.output) o,
                    SUM(t.cache_read) cr, SUM(t.cache_write) cw,
                    SUM(t.input+t.output+t.cache_read+t.cache_write) tokens,
-                   SUM(t.cost) cost, COUNT(*) turns,
+                   SUM(t.cost) cost, SUM(COALESCE(t.cost_cny,0)) cny, COUNT(*) turns,
                    SUM(COALESCE(t.tool_calls,0)) tools, SUM(COALESCE(t.tool_errors,0)) errors,
                    MAX(COALESCE(t.completed,t.created)) - MIN(t.created) span,
                    MAX(COALESCE(t.context_window,0)) win,
@@ -706,6 +724,7 @@ function toSessionRows(rows: Record<string, unknown>[]): SessionRow[] {
       cacheRead,
       cacheWrite,
       cost: num(r.cost),
+      cny: num(r.cny),
       turns: num(r.turns),
       tools: num(r.tools),
       errors: num(r.errors),
@@ -787,6 +806,7 @@ export interface SessionTotals {
   sessions: number;
   tokens: number;
   cost: number;
+  cny: number;
   turns: number;
   tools: number;
   errors: number;
@@ -905,6 +925,7 @@ export function sessionsPage(
               (SELECT COUNT(*) FROM roots) roots,
               (SELECT SUM(tokens) FROM matched) m_tokens,
               (SELECT SUM(cost) FROM matched) m_cost,
+              (SELECT SUM(cny) FROM matched) m_cny,
               (SELECT SUM(turns) FROM matched) m_turns,
               (SELECT SUM(tools) FROM matched) m_tools,
               (SELECT SUM(errors) FROM matched) m_errors,
@@ -951,6 +972,7 @@ export function sessionsPage(
       sessions: num(meta?.m_sessions),
       tokens: num(meta?.m_tokens),
       cost: num(meta?.m_cost),
+      cny: num(meta?.m_cny),
       turns: num(meta?.m_turns),
       tools: num(meta?.m_tools),
       errors: num(meta?.m_errors),
@@ -1011,6 +1033,7 @@ export interface Dashboard {
   kpis: {
     tokens: Kpi;
     cost: Kpi;
+    cny: Kpi;
     turns: Kpi;
     tools: Kpi;
     errors: Kpi;
@@ -1057,6 +1080,7 @@ export function dashboard(db: DatabaseSync, raw: Slice): Dashboard {
     kpis: {
       tokens: kpi(totals.total, prev.total, hasPrev),
       cost: kpi(totals.cost, prev.cost, hasPrev),
+      cny: kpi(totals.cny, prev.cny, hasPrev),
       turns: kpi(totals.turns, prev.turns, hasPrev),
       tools: kpi(totals.tools, prev.tools, hasPrev),
       errors: kpi(totals.errors, prev.errors, hasPrev),
@@ -1248,7 +1272,7 @@ export function toolDetail(db: DatabaseSync, raw: Slice, name: string): ToolDeta
 }
 
 export interface Facets {
-  projects: { project: string; sessions: number; tokens: number; cost: number; updated: number }[];
+  projects: { project: string; sessions: number; tokens: number; cost: number; cny: number; updated: number }[];
   models: { id: string; label: string; calls: number; first: number }[];
   agents: { agent: string; calls: number }[];
   tools: { name: string; calls: number }[];
@@ -1261,7 +1285,8 @@ export function facets(db: DatabaseSync): Facets {
     .prepare(
       `SELECT COALESCE(s.project,'—') project, COUNT(*) sessions,
               SUM(COALESCE(s.t_input,0)+COALESCE(s.t_output,0)+COALESCE(s.t_cache_read,0)+COALESCE(s.t_cache_write,0)) tokens,
-              SUM(COALESCE(s.cost,0)) cost, MAX(COALESCE(s.updated,0)) updated
+              SUM(COALESCE(s.cost,0)) cost, SUM(COALESCE(s.cost_cny,0)) cny,
+              MAX(COALESCE(s.updated,0)) updated
        FROM sessions s GROUP BY COALESCE(s.project,'—') ORDER BY sessions DESC`,
     )
     .all() as Record<string, unknown>[];
@@ -1309,6 +1334,7 @@ export function facets(db: DatabaseSync): Facets {
       sessions: num(p.sessions),
       tokens: num(p.tokens),
       cost: num(p.cost),
+      cny: num(p.cny),
       updated: num(p.updated),
     })),
     models: models.map((m) => ({

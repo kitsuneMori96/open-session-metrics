@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router";
 import { useAnalytics, useSessionContext, useTranscript, type SessionRow, type Turn } from "../lib/api";
 import { useSlice, useSliceHref } from "../lib/slice";
 import {
+  costOrFree,
   dur,
   int,
   pct,
@@ -14,6 +15,10 @@ import {
   tok,
   usd,
   usdPerM,
+  yuan,
+  yuanPerM,
+  yuanPerMRate,
+  yuanPerMLabel,
 } from "../lib/format";
 import { TimeBars } from "../components/charts/ranks";
 import { DeltaBar } from "../components/charts/ranks";
@@ -172,7 +177,7 @@ function Head({ s, turns }: { s: SessionRow; turns: Turn[] }) {
     >
       <div className="tape text-ink-faint">
         {s.project} · {s.agent ?? "main"} · {int(turns.length)} turns · {tok(s.tokens)} tokens ·{" "}
-        {s.cost > 0 ? usd(s.cost) : "free"}
+        {costOrFree(s.cost, s.cny)}
       </div>
     </Panel>
   );
@@ -199,6 +204,17 @@ function DiffTable({ a, b, ta, tb }: { a: SessionRow; b: SessionRow; ta: Turn[];
   const rows: Metric[] = [
     { label: "tokens", a: a.tokens, b: b.tokens, fmt: tok },
     { label: "cost", a: a.cost, b: b.cost, fmt: (v) => (v > 0 ? usd(v) : "free"), lowerIsBetter: true },
+    ...(a.cny > 0 || b.cny > 0
+      ? [
+          {
+            label: "nikoapi ¥",
+            a: a.cny,
+            b: b.cny,
+            fmt: (v: number) => (v > 0 ? yuan(v) : "free"),
+            lowerIsBetter: true,
+          },
+        ]
+      : []),
     {
       label: perMLabel(),
       a: a.tokens > 0 ? (a.cost / a.tokens) * 1e6 : 0,
@@ -206,6 +222,17 @@ function DiffTable({ a, b, ta, tb }: { a: SessionRow; b: SessionRow; ta: Turn[];
       fmt: perMRate,
       lowerIsBetter: true,
     },
+    ...(a.cny > 0 || b.cny > 0
+      ? [
+          {
+            label: yuanPerMLabel(),
+            a: a.tokens > 0 ? (a.cny / a.tokens) * 1e6 : 0,
+            b: b.tokens > 0 ? (b.cny / b.tokens) * 1e6 : 0,
+            fmt: yuanPerMRate,
+            lowerIsBetter: true,
+          },
+        ]
+      : []),
     { label: "turns", a: a.turns, b: b.turns, fmt: int },
     { label: "tool calls", a: a.tools, b: b.tools, fmt: int },
     { label: "failures", a: a.errors, b: b.errors, fmt: int, lowerIsBetter: true },
@@ -323,8 +350,11 @@ function ToolMix({ a, b, ta, tb }: { a: SessionRow; b: SessionRow; ta: Turn[]; t
         );
       })}
       <div className="micro mt-2">
-        {a.id.slice(0, 14)}… vs {b.id.slice(0, 14)}… · {usdPerM(a.cost, a.tokens)} against{" "}
-        {usdPerM(b.cost, b.tokens)} {perMPhrase()}
+        {a.id.slice(0, 14)}… vs {b.id.slice(0, 14)}… ·{" "}
+        {a.cny > 0 || b.cny > 0
+          ? `${yuanPerM(a.cny, a.tokens)} against ${yuanPerM(b.cny, b.tokens)} per M tokens · `
+          : ""}
+        {usdPerM(a.cost, a.tokens)} against {usdPerM(b.cost, b.tokens)} {perMPhrase()}
       </div>
     </Panel>
   );

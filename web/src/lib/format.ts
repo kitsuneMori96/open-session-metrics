@@ -47,6 +47,48 @@ const creditFmt = (n: number): string => {
 
 export const usd = (n: number): string => (MONEY_UNIT === "credit" ? creditFmt(n) : usdFmt(n));
 
+/**
+ * Third-party gateway spend is billed in CNY regardless of the store's native unit,
+ * so it never goes through `MONEY_UNIT`: credits and yuan stay separate readouts.
+ */
+const yuanFmt = (n: number): string => {
+  const v = Math.abs(n);
+  if (v === 0) return "¥0.00";
+  if (v < 0.0001) return `¥${n.toFixed(6)}`;
+  if (v < 0.01) return `¥${n.toFixed(4)}`;
+  return `¥${n.toFixed(2)}`;
+};
+export const yuan = yuanFmt;
+export const yuan4 = (n: number): string => {
+  const v = Math.abs(n);
+  if (v === 0) return "¥0.0000";
+  if (v < 0.0001) return `¥${n.toFixed(6)}`;
+  return `¥${n.toFixed(4)}`;
+};
+export const yuanPerM = (cost: number, tokens: number): string => {
+  if (tokens <= 0) return "—";
+  const value = (cost / tokens) * 1e6;
+  if (value > 0 && value < 0.0001) return `¥${value.toFixed(6)}`;
+  if (value > 0 && value < 0.01) return `¥${value.toFixed(4)}`;
+  return `¥${value.toFixed(2)}`;
+};
+export const yuanPerMRate = (v: number): string => {
+  if (v > 0 && v < 0.0001) return `¥${v.toFixed(6)}`;
+  if (v > 0 && v < 0.01) return `¥${v.toFixed(4)}`;
+  return `¥${v.toFixed(2)}`;
+};
+export const yuanPerMLabel = (): string => (MONEY_UNIT === "credit" ? "¥/Mctx" : "¥/Mtok");
+
+/** Join the native cost and the CNY gateway cost without mixing their units. */
+export const costText = (cost: number, cny = 0): string => {
+  const parts: string[] = [];
+  if (cny > 0) parts.push(yuan(cny));
+  if (cost > 0) parts.push(usd(cost));
+  return parts.join(" + ");
+};
+export const costOrFree = (cost: number, cny = 0): string => costText(cost, cny) || "free";
+export const costOrZero = (cost: number, cny = 0): string => costText(cost, cny) || usd(0);
+
 export const usd3 = (n: number): string => (MONEY_UNIT === "credit" ? creditFmt(n) : `$${n.toFixed(3)}`);
 
 /** Cost per million tokens — the only way to compare models of different sizes. */

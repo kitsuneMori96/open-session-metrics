@@ -4,6 +4,8 @@ import { DEFAULT_PRESET, useAnalytics, useFacets, useStatus, type SessionRow } f
 import { granLabel } from "../lib/chart";
 import { TOKEN_CLASSES, paletteFor } from "../lib/chart";
 import {
+  costOrFree,
+  costOrZero,
   dur,
   int,
   pct,
@@ -15,6 +17,8 @@ import {
   tok,
   usd,
   usdPerM,
+  yuan,
+  yuanPerM,
 } from "../lib/format";
 import { useSlice, useSliceHref } from "../lib/slice";
 import { useScope } from "../lib/scope";
@@ -36,7 +40,7 @@ import { BaseHints, StatusBar } from "../components/Chrome";
  * a model narrows everything, including the other screens.
  */
 
-type Split = "class" | "model" | "cost";
+type Split = "class" | "model" | "cost" | "cny";
 
 /** The ten-row window every ranked list in the breakdown grid shares; a row is 21px. */
 const LIST_WINDOW = 10 * 21;
@@ -71,7 +75,13 @@ export default function Overview() {
   const status = useStatus();
   const classes = (scope.active?.tokenClasses ?? status.data?.tokenClasses) !== false;
   const [picked, setPicked] = useState<Split | null>(null);
-  const split: Split = picked && (picked !== "class" || classes) ? picked : classes ? "class" : "model";
+  const hasCny = (data?.totals.cny ?? 0) > 0;
+  const split: Split =
+    picked && (picked !== "class" || classes) && (picked !== "cny" || hasCny)
+      ? picked
+      : classes
+        ? "class"
+        : "model";
   const [muted, setMuted] = useState<Set<string>>(new Set());
   const [hoverSession, setHoverSession] = useState<string | null>(null);
   const [modelSort, setModelSort] = useState<"tokens" | "per">("tokens");
@@ -103,6 +113,7 @@ export default function Overview() {
     if (!series) return [];
     if (split === "class") return TOKEN_CLASSES.map((c) => ({ key: c.key, label: c.label, color: c.color }));
     if (split === "cost") return [{ key: "cost", label: "cost", color: "var(--color-good)" }];
+    if (split === "cny") return [{ key: "cny", label: "nikoapi ¥", color: "var(--color-good)" }];
     const colors = paletteFor(series.models, modelOrder);
     return series.models.map((m) => ({ key: `m:${m}`, label: m, color: colors.get(m)! }));
   }, [series, split, modelOrder]);
@@ -126,14 +137,25 @@ export default function Overview() {
   const { totals, kpis, efficiency, tools, projects, models, agents, sessions } = data;
   // Every breakdown panel prints two columns and can rank by either. The bar follows the
   // active key so the list stays monotonic, while both readouts keep their own column.
+  const spendValue = (r: { cost: number; cny: number }): number => r.cost || r.cny;
   const rankedProjects = [...projects].sort((a, b) =>
-    projectSort === "cost" ? b.cost - a.cost || b.tokens - a.tokens : b.tokens - a.tokens,
+    projectSort === "cost" ? spendValue(b) - spendValue(a) || b.tokens - a.tokens : b.tokens - a.tokens,
   );
   const shownProjects = rankedProjects;
-  const projectPeak = Math.max(1, ...shownProjects.map((p) => (projectSort === "cost" ? p.cost : p.tokens)));
+  const projectPeak = Math.max(
+    1,
+    ...shownProjects.map((p) => (projectSort === "cost" ? spendValue(p) : p.tokens)),
+  );
 
-  const perM = (m: { cost: number; tokens: number }): number =>
-    m.tokens > 0 ? (m.cost / m.tokens) * 1e6 : -1;
+  const perM = (m: { cost: number; cny: number; tokens: number }): number =>
+    m.tokens > 0 ? (spendValue(m) / m.tokens) * 1e6 : -1;
+  const perMText = (m: { cost: number; cny: number; tokens: number }): string =>
+    [
+      m.cny > 0 ? yuanPerM(m.cny, m.tokens) : "",
+      m.cost > 0 ? usdPerM(m.cost, m.tokens) : "",
+    ]
+      .filter(Boolean)
+      .join(" + ") || usdPerM(m.cost, m.tokens);
   const rankedModels = [...models].sort((a, b) =>
     modelSort === "per" ? perM(b) - perM(a) || b.tokens - a.tokens : b.tokens - a.tokens,
   );
@@ -147,15 +169,23 @@ export default function Overview() {
   const toolPeak = Math.max(1, ...shownTools.map((t) => (toolSort === "p95" ? t.p95Ms : t.calls)));
 
   const rankedAgents = [...agents].sort((a, b) =>
-    agentSort === "cost" ? b.cost - a.cost || b.tokens - a.tokens : b.tokens - a.tokens,
+    agentSort === "cost" ? spendValue(b) - spendValue(a) || b.tokens - a.tokens : b.tokens - a.tokens,
   );
-  const agentPeak = Math.max(1, ...rankedAgents.map((a) => (agentSort === "cost" ? a.cost : a.tokens)));
+  const agentPeak = Math.max(
+    1,
+    ...rankedAgents.map((a) => (agentSort === "cost" ? spendValue(a) : a.tokens)),
+  );
 
   const shownSessions = [...sessions]
-    .sort((a, b) => (sessionSort === "cost" ? b.cost - a.cost || b.tokens - a.tokens : b.tokens - a.tokens))
+    .sort((a, b) =>
+      sessionSort === "cost"
+        ? spendValue(b) - spendValue(a) || b.tokens - a.tokens
+        : b.tokens - a.tokens,
+    )
     .slice(0, 12);
   const seriesTokens = series?.buckets.map((b) => b.total) ?? [];
   const seriesCost = series?.buckets.map((b) => b.cost) ?? [];
+  const seriesCny = series?.buckets.map((b) => b.cny) ?? [];
   const seriesTurns = series?.buckets.map((b) => b.turns) ?? [];
   const seriesTools = series?.buckets.map((b) => b.tools) ?? [];
   const seriesErrors = series?.buckets.map((b) => b.errors) ?? [];
@@ -184,12 +214,23 @@ export default function Overview() {
             }
           />
           <Tile
-            label={spendLabel()}
-            value={usd(totals.cost)}
-            delta={kpis.cost.delta}
-            prev={usd(kpis.cost.prev)}
+            label={
+              totals.cny > 0 && totals.cost > 0
+                ? "spend · ¥ + cr"
+                : totals.cny > 0
+                  ? "spend · ¥"
+                  : spendLabel()
+            }
+            value={costOrZero(totals.cost, totals.cny)}
+            delta={totals.cost > 0 ? kpis.cost.delta : kpis.cny.delta}
+            prev={costOrZero(kpis.cost.prev, kpis.cny.prev)}
             tone="good"
-            spark={<Sparkline values={seriesCost} color="var(--color-good)" />}
+            spark={
+              <Sparkline
+                values={totals.cost > 0 ? seriesCost : seriesCny}
+                color="var(--color-good)"
+              />
+            }
           />
           <Tile
             label="assistant turns"
@@ -240,11 +281,12 @@ export default function Overview() {
                 ["class", "token class"],
                 ["model", "model"],
                 ["cost", "cost"],
+                ["cny", "nikoapi ¥"],
               ] as const
             )
               // A store with no token classes does not get a one-band chart and four
               // empty legend rows: the option is absent, not disabled.
-              .filter(([id]) => id !== "class" || classes)
+              .filter(([id]) => (id !== "class" || classes) && (id !== "cny" || hasCny))
               .map(([id, text]) => (
                 <Chip key={id} active={split === id} onClick={() => setPicked(id)}>
                   {text}
@@ -269,7 +311,7 @@ export default function Overview() {
             gran={series?.gran ?? "day"}
             caption={axisCaption}
             active={new Set(keys.map((k) => k.key).filter((k) => !muted.has(k)))}
-            format={split === "cost" ? (v) => usd(v) : tok}
+            format={split === "cost" ? (v) => usd(v) : split === "cny" ? (v) => yuan(v) : tok}
             onWindow={setWindow}
             windowLabel={window.kind === "custom" ? label : undefined}
             onClearWindow={() => setPreset(DEFAULT_PRESET)}
@@ -277,7 +319,18 @@ export default function Overview() {
             tipExtra={(b) => [
               // Stacking by cost already prints it as the segment row; adding it again
               // here would show the same number twice.
-              ...(split === "cost" ? [] : [{ label: "cost", value: usd(b.cost) }]),
+              ...(split === "cost"
+                ? b.cny > 0
+                  ? [{ label: "nikoapi ¥", value: yuan(b.cny) }]
+                  : []
+                : split === "cny"
+                  ? b.cost > 0
+                    ? [{ label: "cost", value: usd(b.cost) }]
+                    : []
+                  : [
+                      ...(b.cny > 0 ? [{ label: "nikoapi ¥", value: yuan(b.cny) }] : []),
+                      { label: "cost", value: usd(b.cost) },
+                    ]),
               { label: "additions", value: `+${int(b.additions)}` },
               { label: "deletions", value: `−${int(b.deletions)}` },
             ]}
@@ -346,10 +399,10 @@ export default function Overview() {
                 rows={shownProjects.map((p) => ({
                   key: p.project,
                   label: p.project,
-                  value: projectSort === "cost" ? p.cost : p.tokens,
-                  sub: `${p.sessions} sessions · ${int(p.turns)} turns · ${usd(p.cost)}`,
+                  value: projectSort === "cost" ? spendValue(p) : p.tokens,
+                  sub: `${p.sessions} sessions · ${int(p.turns)} turns · ${costOrFree(p.cost, p.cny)}`,
                   right: tok(p.tokens),
-                  right2: usd3ceil(p.cost),
+                  right2: costOrFree(p.cost, p.cny),
                   active: facets.project === p.project,
                   color: facets.project === p.project ? "var(--color-flow)" : undefined,
                   onClick: () => setFacet("project", facets.project === p.project ? null : p.project),
@@ -371,7 +424,7 @@ export default function Overview() {
                 onChange={setModelSort}
                 options={[
                   { key: "tokens", label: "by tokens" },
-                  { key: "per", label: perMLabel() },
+                  { key: "per", label: hasCny ? "by ¥/cr per M" : perMLabel() },
                 ] as const}
               />
             }
@@ -386,8 +439,8 @@ export default function Overview() {
                   label: shortModel(m.id),
                   value: modelSort === "per" ? perM(m) : m.tokens,
                   right: tok(m.tokens),
-                  right2: usdPerM(m.cost, m.tokens),
-                  sub: `${int(m.calls)} turns · ${m.sessions} sessions · ${usd(m.cost)}`,
+                  right2: perMText(m),
+                  sub: `${int(m.calls)} turns · ${m.sessions} sessions · ${costOrFree(m.cost, m.cny)}`,
                   active: facets.model === m.id,
                   onClick: () => setFacet("model", facets.model === m.id ? null : m.id),
                 }))}
@@ -453,9 +506,9 @@ export default function Overview() {
               rows={rankedAgents.map((a) => ({
                 key: a.agent,
                 label: a.agent,
-                value: agentSort === "cost" ? a.cost : a.tokens,
+                value: agentSort === "cost" ? spendValue(a) : a.tokens,
                 right: `${tok(a.tokens)}`,
-                right2: usd(a.cost),
+                right2: costOrZero(a.cost, a.cny),
                 sub: `${int(a.turns)} turns · ${int(a.tools)} calls · ${a.errors} errors`,
                 active: facets.agent === a.agent,
                 onClick: () => setFacet("agent", facets.agent === a.agent ? null : a.agent),
@@ -584,7 +637,7 @@ export default function Overview() {
                   <span className="tape tabular shrink-0" style={{ color: toneColor("flow") }}>
                     {tok(s.tokens)}
                   </span>
-                  <span className="tape tabular shrink-0 text-good">{usd(s.cost)}</span>
+                  <span className="tape tabular shrink-0 text-good">{costOrFree(s.cost, s.cny)}</span>
                   <span className="tape tabular shrink-0 text-ink-faint">{int(s.turns)}t</span>
                   {s.errors > 0 && <span className="tape shrink-0 text-danger">{s.errors}×</span>}
                 </button>
@@ -610,4 +663,3 @@ export default function Overview() {
 }
 
 const emptyHeat = () => Array.from({ length: 7 }, () => new Array(24).fill(0));
-const usd3ceil = (v: number) => (v > 0 ? usd(v) : "free");

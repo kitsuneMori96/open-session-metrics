@@ -53,6 +53,7 @@ CREATE TABLE turns (
   dur_ms INTEGER, provider TEXT, chars INTEGER, project TEXT, model TEXT,
   agent TEXT, input INTEGER, output INTEGER,
   reasoning INTEGER, cache_read INTEGER, cache_write INTEGER, cost REAL, finish TEXT,
+  cost_cny REAL DEFAULT 0,
   fill REAL, context_window INTEGER, tool_calls INTEGER, tool_errors INTEGER,
   additions INTEGER, deletions INTEGER, write_lines INTEGER, day INTEGER, hour INTEGER, bucket INTEGER
 );
@@ -92,7 +93,7 @@ function store(days: number, perDay: number): DatabaseSync {
     );
   }
   const insertTurn = db.prepare(
-    "INSERT INTO turns VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    "INSERT INTO turns VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
   );
   const insertTool = db.prepare("INSERT INTO tools VALUES (?,?,?,?,?,?)");
   let toolId = 0;
@@ -125,6 +126,7 @@ function store(days: number, perDay: number): DatabaseSync {
         0,
         0.002 + k * 0.0001,
         k % 7 === 0 ? "length" : "stop",
+        0,
         0.2 + ((back + k) % 60) / 100,
         128000,
         TOOLS.length,

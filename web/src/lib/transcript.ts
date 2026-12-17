@@ -26,7 +26,7 @@ export interface Row {
   text: string;
   part: ToolPart | null;
   /** Present on gap rows: what a folded stretch of prose-less turns contains. */
-  gap?: { turns: number; tools: number; tokens: number; cost: number; from: number; to: number };
+  gap?: { turns: number; tools: number; tokens: number; cost: number; cny: number; from: number; to: number };
   /** Cumulative provider tokens through the end of the turn this row belongs to. */
   cumTokens: number;
 }
@@ -215,12 +215,14 @@ function gapOf(run: Row[], id: string): Row {
   let tokens = 0;
   let tools = 0;
   let cost = 0;
+  let cny = 0;
   for (const r of run) {
     const t = r.turn;
     if (!t) continue;
     tokens += t.tokens.input + t.tokens.cacheRead + t.tokens.output;
     tools += t.tools;
     cost += t.cost;
+    cny += t.cny;
   }
   return {
     id,
@@ -234,6 +236,7 @@ function gapOf(run: Row[], id: string): Row {
       tools,
       tokens,
       cost,
+      cny,
       from: first.turn?.created ?? 0,
       to: last.turn?.created ?? 0,
     },

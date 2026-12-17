@@ -41,6 +41,7 @@ interface TurnCalc extends SrcTurn {
   fill: number;
   fillAfter: number;
   costComputed: number;
+  costCny: number;
   bucket: number;
   day: number;
   hour: number;
@@ -286,6 +287,7 @@ export async function build(
           fill: 0,
           fillAfter: 0,
           costComputed: 0,
+          costCny: 0,
           bucket,
           day,
           hour,
@@ -296,23 +298,21 @@ export async function build(
       const promptTotal = t.input + t.cacheRead + t.cacheWrite;
       const occupancy = promptTotal + t.output + t.reasoning;
       const contextWindow = t.contextWindow ?? m?.context ?? 128000;
-      // Third-party gateway rows carry real token counts but no price; their
-      // CNY billing expression beats the catalogue's flat per-token estimate.
-      // Only rows whose provider settings point at nikoapi use that pricing.
+      // Native Qoder rows bill in credits (already in t.cost); OpenCode rows
+      // use catalogue dollars. Third-party nikoapi rows bill in CNY, which is a
+      // different unit and stays in its own column so neither total is mislabelled.
       const gatewayCost =
         t.provider === "qoder" && (t.gateway === undefined || t.gateway === "nikoapi")
           ? nikoapiCost(t.model, t, t.created)
           : null;
-      const costComputed =
-        gatewayCost ??
-        (m
-          ? (t.input * m.costInput +
-              t.output * m.costOutput +
-              t.reasoning * m.costOutput +
-              t.cacheRead * m.costCacheRead +
-              t.cacheWrite * m.costCacheWrite) /
-            1e6
-          : 0);
+      const baseCost = m
+        ? (t.input * m.costInput +
+            t.output * m.costOutput +
+            t.reasoning * m.costOutput +
+            t.cacheRead * m.costCacheRead +
+            t.cacheWrite * m.costCacheWrite) /
+          1e6
+        : 0;
       return {
         ...t,
         promptTotal,
@@ -320,7 +320,9 @@ export async function build(
         contextWindow,
         fill: contextWindow > 0 ? Math.min(1, promptTotal / contextWindow) : 0,
         fillAfter: contextWindow > 0 ? Math.min(1, occupancy / contextWindow) : 0,
-        costComputed: Math.max(t.cost, costComputed),
+        costComputed: gatewayCost !== null ? 0 : Math.max(t.cost, baseCost),
+        costCny: gatewayCost ?? 0,
+        creditsMicro: gatewayCost !== null ? 0 : t.creditsMicro,
         bucket,
         day,
         hour,
@@ -412,6 +414,7 @@ export async function build(
         "cache_read",
         "cache_write",
         "cost",
+        "cost_cny",
         "credits_micro",
         "prompt_total",
         "occupancy",
@@ -471,6 +474,7 @@ export async function build(
           t.cacheRead,
           t.cacheWrite,
           t.costComputed,
+          t.costCny,
           t.creditsMicro ?? 0,
           t.promptTotal,
           t.occupancy,
@@ -598,6 +602,7 @@ export async function build(
         "t_cache_read",
         "t_cache_write",
         "cost",
+        "cost_cny",
         "credits_micro",
         "turns",
         "tool_calls",
@@ -701,6 +706,7 @@ export async function build(
             s.cost,
             ts.reduce((a, t) => a + t.costComputed, 0),
           ),
+          ts.reduce((a, t) => a + t.costCny, 0),
           creditsMicro,
           ts.length,
           toolCalls,
@@ -1036,7 +1042,7 @@ export function recomputeFlow(db: DatabaseSync, buckets: Set<number>): number {
   const ph = list.map(() => "?").join(",");
   const rows = db
     .prepare(
-      `SELECT project, bucket, session_id, model, input, output, reasoning, cache_read, cost, fill
+      `SELECT project, bucket, session_id, model, input, output, reasoning, cache_read, cost, cost_cny, fill
        FROM turns WHERE role='assistant' AND bucket IN (${ph})`,
     )
     .all(...list) as any[];
@@ -1049,6 +1055,7 @@ export function recomputeFlow(db: DatabaseSync, buckets: Set<number>): number {
       gen: number;
       cacheRead: number;
       cost: number;
+      costCny: number;
       sessions: Set<string>;
       models: Map<string, number>;
       peak: number;
@@ -1064,6 +1071,7 @@ export function recomputeFlow(db: DatabaseSync, buckets: Set<number>): number {
         gen: 0,
         cacheRead: 0,
         cost: 0,
+        costCny: 0,
         sessions: new Set(),
         models: new Map(),
         peak: 0,
@@ -1074,6 +1082,7 @@ export function recomputeFlow(db: DatabaseSync, buckets: Set<number>): number {
     cell.gen += gen;
     cell.cacheRead += Number(r.cache_read ?? 0);
     cell.cost += Number(r.cost ?? 0);
+    cell.costCny += Number(r.cost_cny ?? 0);
     cell.sessions.add(String(r.session_id));
     cell.peak = Math.max(cell.peak, Number(r.fill ?? 0));
     const m = r.model ?? "unknown";
@@ -1084,7 +1093,7 @@ export function recomputeFlow(db: DatabaseSync, buckets: Set<number>): number {
   try {
     db.prepare(`DELETE FROM flow WHERE bucket IN (${ph})`).run(...list);
     const ins = db.prepare(
-      "INSERT INTO flow(project,bucket,tokens_gen,tokens_cache_read,cost,sessions,dominant_model,peak_fill) VALUES(?,?,?,?,?,?,?,?)",
+      "INSERT INTO flow(project,bucket,tokens_gen,tokens_cache_read,cost,cost_cny,sessions,dominant_model,peak_fill) VALUES(?,?,?,?,?,?,?,?,?)",
     );
     for (const c of cells.values()) {
       let dominant = "unknown";
@@ -1096,6 +1105,7 @@ export function recomputeFlow(db: DatabaseSync, buckets: Set<number>): number {
         Math.round(c.gen),
         Math.round(c.cacheRead),
         c.cost,
+        c.costCny,
         c.sessions.size,
         dominant,
         c.peak,
@@ -1120,7 +1130,7 @@ export function recomputeHeat(db: DatabaseSync, days: Set<number>): number {
   const ph = list.map(() => "?").join(",");
   const rows = db
     .prepare(
-      `SELECT project, day, hour, input, output, reasoning, cache_read, cost
+      `SELECT project, day, hour, input, output, reasoning, cache_read, cost, cost_cny
        FROM turns WHERE role='assistant' AND day IN (${ph})`,
     )
     .all(...list) as any[];
@@ -1134,6 +1144,7 @@ export function recomputeHeat(db: DatabaseSync, days: Set<number>): number {
       gen: number;
       cacheRead: number;
       cost: number;
+      costCny: number;
       turns: number;
     }
   >();
@@ -1148,6 +1159,7 @@ export function recomputeHeat(db: DatabaseSync, days: Set<number>): number {
         gen: 0,
         cacheRead: 0,
         cost: 0,
+        costCny: 0,
         turns: 0,
       };
       cells.set(key, c);
@@ -1155,6 +1167,7 @@ export function recomputeHeat(db: DatabaseSync, days: Set<number>): number {
     c.gen += Number(r.input) + Number(r.output) + Number(r.reasoning);
     c.cacheRead += Number(r.cache_read ?? 0);
     c.cost += Number(r.cost ?? 0);
+    c.costCny += Number(r.cost_cny ?? 0);
     c.turns++;
   }
 
@@ -1162,10 +1175,10 @@ export function recomputeHeat(db: DatabaseSync, days: Set<number>): number {
   try {
     db.prepare(`DELETE FROM heat WHERE day IN (${ph})`).run(...list);
     const ins = db.prepare(
-      "INSERT INTO heat(project,day,hour,tokens_gen,tokens_cache_read,cost,turns) VALUES(?,?,?,?,?,?,?)",
+      "INSERT INTO heat(project,day,hour,tokens_gen,tokens_cache_read,cost,cost_cny,turns) VALUES(?,?,?,?,?,?,?,?)",
     );
     for (const c of cells.values())
-      ins.run(c.project, c.day, c.hour, Math.round(c.gen), Math.round(c.cacheRead), c.cost, c.turns);
+      ins.run(c.project, c.day, c.hour, Math.round(c.gen), Math.round(c.cacheRead), c.cost, c.costCny, c.turns);
     db.exec("COMMIT");
   } catch (e) {
     try {

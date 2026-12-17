@@ -6,7 +6,7 @@ import { extent } from "d3-array";
 import type { SessionRow } from "../../lib/api";
 import { FAINT, logRange, logScale, paletteFor, tickIndices, yTicks } from "../../lib/chart";
 import { AxisX, AxisY, Figure, Legend, Rows, Tip, TipNote, TipRow, TipTitle } from "./base";
-import { dayStamp, dur, int, shortModel, stamp, tok, usd } from "../../lib/format";
+import { costOrFree, dayStamp, dur, int, shortModel, stamp, tok, usd, yuan } from "../../lib/format";
 import { sessionTitle } from "../../lib/format";
 import { Select } from "../ui";
 import { fingerprint } from "../../lib/motion";
@@ -23,6 +23,7 @@ export interface ScatterField {
 export const FIELDS: ScatterField[] = [
   { key: "tokens", label: "tokens", get: (s) => s.tokens, fmt: tok },
   { key: "cost", label: "cost", get: (s) => s.cost, fmt: (v) => (v > 0 ? usd(v) : "free") },
+  { key: "cny", label: "nikoapi ¥", get: (s) => s.cny, fmt: (v) => (v > 0 ? yuan(v) : "free") },
   { key: "turns", label: "turns", get: (s) => s.turns, fmt: (v) => `${int(v)}` },
   { key: "span", label: "duration", get: (s) => s.spanMs / 1000, fmt: (v) => dur(v * 1000) },
   { key: "rate", label: "output rate", get: (s) => s.outputRate, fmt: (v) => `${v.toFixed(1)} tok/s` },
@@ -278,7 +279,7 @@ export function SessionScatter({
                             {fx.label} {fx.fmt(fx.get(hover.s))} · {fy.label} {fy.fmt(fy.get(hover.s))}
                           </TipNote>
                           <TipNote>
-                            {tok(hover.s.tokens)} tok · {usd(hover.s.cost)} · {hover.s.turns} turns ·{" "}
+                            {tok(hover.s.tokens)} tok · {costOrFree(hover.s.cost, hover.s.cny)} · {hover.s.turns} turns ·{" "}
                             {hover.s.errors} errors
                           </TipNote>
                         </>

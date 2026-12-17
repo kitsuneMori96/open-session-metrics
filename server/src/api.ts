@@ -259,7 +259,7 @@ export function createApp(deps: {
     const session = one<any>(
       db,
       `SELECT id, parent_id, project, title, agent, model, provider, created, updated,
-              t_input, t_output, t_reasoning, t_cache_read, t_cache_write, cost, turns, first_prompt
+              t_input, t_output, t_reasoning, t_cache_read, t_cache_write, cost, cost_cny, turns, first_prompt
        FROM sessions WHERE id = ?`,
       id,
     );
@@ -268,7 +268,7 @@ export function createApp(deps: {
     const turns = q<any>(
       db,
       `SELECT id, seq, model, provider, agent, created, completed, input, output, reasoning,
-              cache_read, cache_write, cost, dur_ms, finish, tool_calls, tool_errors,
+              cache_read, cache_write, cost, cost_cny, dur_ms, finish, tool_calls, tool_errors,
               project, occupancy, context_window, fill, fill_after, additions, deletions, write_lines, has_error
        FROM turns WHERE session_id = ? AND role = 'assistant'
        ORDER BY created ASC, seq ASC`,
@@ -322,6 +322,7 @@ export function createApp(deps: {
         created: Number(session.created ?? 0),
         updated: Number(session.updated ?? 0),
         cost: Number(session.cost ?? 0),
+        cny: Number(session.cost_cny ?? 0),
         firstPrompt: session.first_prompt ?? null,
       },
       turns: turns.map((t) => ({
@@ -339,6 +340,7 @@ export function createApp(deps: {
           cacheWrite: Number(t.cache_write ?? 0),
         },
         cost: Number(t.cost ?? 0),
+        cny: Number(t.cost_cny ?? 0),
         durMs: Number(t.dur_ms ?? 0),
         finish: t.finish ?? null,
         tools: Number(t.tool_calls ?? 0),

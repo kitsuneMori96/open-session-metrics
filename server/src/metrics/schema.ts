@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS turns (
   chars INTEGER,
   role TEXT, provider TEXT, model TEXT, variant TEXT, agent TEXT,
   input INTEGER, output INTEGER, reasoning INTEGER,
-  cache_read INTEGER, cache_write INTEGER, cost REAL,
+  cache_read INTEGER, cache_write INTEGER, cost REAL, cost_cny REAL DEFAULT 0,
   credits_micro INTEGER DEFAULT 0,
   prompt_total INTEGER, occupancy INTEGER, context_window INTEGER,
   fill REAL, fill_after REAL,
@@ -91,7 +91,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   agent TEXT, provider TEXT, model TEXT, variant TEXT, parent_id TEXT, depth INTEGER,
   created INTEGER, updated INTEGER,
   t_input INTEGER, t_output INTEGER, t_reasoning INTEGER, t_cache_read INTEGER, t_cache_write INTEGER,
-  cost REAL, credits_micro INTEGER DEFAULT 0, turns INTEGER, tool_calls INTEGER, tool_errors INTEGER,
+  cost REAL, cost_cny REAL DEFAULT 0, credits_micro INTEGER DEFAULT 0, turns INTEGER, tool_calls INTEGER, tool_errors INTEGER,
   compactions INTEGER, retries INTEGER, loops INTEGER,
   additions INTEGER, deletions INTEGER, files_changed INTEGER,
   peak_fill REAL, avg_fill REAL, eff_score REAL, tokens_per_line REAL,
@@ -105,7 +105,7 @@ CREATE INDEX IF NOT EXISTS sessions_parent ON sessions(parent_id);
 -- it is ~14x larger and would otherwise drown the waveform.
 CREATE TABLE IF NOT EXISTS flow (
   project TEXT, bucket INTEGER,
-  tokens_gen INTEGER, tokens_cache_read INTEGER, cost REAL,
+  tokens_gen INTEGER, tokens_cache_read INTEGER, cost REAL, cost_cny REAL DEFAULT 0,
   sessions INTEGER, dominant_model TEXT, peak_fill REAL,
   PRIMARY KEY (project, bucket)
 );
@@ -115,7 +115,7 @@ CREATE INDEX IF NOT EXISTS flow_project ON flow(project, bucket);
 -- Circadian spectrogram: kept per local day so the time scrubber can re-slice it.
 CREATE TABLE IF NOT EXISTS heat (
   project TEXT, day INTEGER, hour INTEGER,
-  tokens_gen INTEGER, tokens_cache_read INTEGER, cost REAL, turns INTEGER,
+  tokens_gen INTEGER, tokens_cache_read INTEGER, cost REAL, cost_cny REAL DEFAULT 0, turns INTEGER,
   PRIMARY KEY (project, day, hour)
 );
 CREATE INDEX IF NOT EXISTS heat_idx ON heat(day, hour);

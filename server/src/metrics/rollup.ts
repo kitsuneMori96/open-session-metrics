@@ -30,7 +30,7 @@ import { ladder } from "./histogram";
  * interior whole days from the rollup with the two partial edge days read from `turns`.
  * Both halves are exact, so nothing here rounds the numbers.
  */
-export const ROLL_VERSION = "10";
+export const ROLL_VERSION = "11";
 
 const DDL = /* sql */ `
 CREATE TABLE IF NOT EXISTS roll_cell (
@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS roll_cell (
   cache_read INTEGER NOT NULL,
   cache_write INTEGER NOT NULL,
   cost REAL NOT NULL,
+  cost_cny REAL NOT NULL DEFAULT 0,
   tools INTEGER NOT NULL,
   tool_errors INTEGER NOT NULL,
   additions INTEGER NOT NULL,
@@ -116,6 +117,7 @@ const CELL_COLS = [
   "cache_read",
   "cache_write",
   "cost",
+  "cost_cny",
   "tools",
   "tool_errors",
   "additions",
@@ -128,7 +130,7 @@ const CELL_COLS = [
 ];
 
 const CELL_SELECT = `t.session_id, t.day, COALESCE(t.project,'—'), COALESCE(t.model,'unknown'), COALESCE(t.agent,'main'),
-  COUNT(*), SUM(t.input), SUM(t.output), SUM(t.reasoning), SUM(t.cache_read), SUM(t.cache_write), SUM(t.cost),
+  COUNT(*), SUM(t.input), SUM(t.output), SUM(t.reasoning), SUM(t.cache_read), SUM(t.cache_write), SUM(t.cost), SUM(COALESCE(t.cost_cny,0)),
   SUM(COALESCE(t.tool_calls,0)), SUM(COALESCE(t.tool_errors,0)),
   SUM(COALESCE(t.additions,0)), SUM(COALESCE(t.deletions,0)), SUM(COALESCE(t.write_lines,0)),
   MAX(COALESCE(t.context_window,0)),
@@ -359,7 +361,7 @@ export function edgeSql(
  */
 const TURN_COLUMNS = `t.session_id, COALESCE(t.project,'—') project, COALESCE(t.model,'unknown') model,
   COALESCE(t.agent,'main') agent, t.day, t.bucket, t.created, COALESCE(t.completed,t.created) ended,
-  1 turns, t.input, t.output, t.reasoning, t.cache_read, t.cache_write, t.cost,
+  1 turns, t.input, t.output, t.reasoning, t.cache_read, t.cache_write, t.cost, COALESCE(t.cost_cny,0) cost_cny,
   COALESCE(t.tool_calls,0) tools, COALESCE(t.tool_errors,0) tool_errors,
   COALESCE(t.additions,0) additions, COALESCE(t.deletions,0) deletions,
   COALESCE(t.write_lines,0) write_lines, COALESCE(t.context_window,0) win,
@@ -368,7 +370,7 @@ const TURN_COLUMNS = `t.session_id, COALESCE(t.project,'—') project, COALESCE(
 // `bucket` exists only for the five-minute axis, which is never served from a cell; a
 // cell answers with its day so both sides of the union keep the same column list.
 const CELL_TURNS = `session_id, project, model, agent, day, day bucket, first_created created, last_completed ended,
-  turns, input, output, reasoning, cache_read, cache_write, cost, tools, tool_errors,
+  turns, input, output, reasoning, cache_read, cache_write, cost, cost_cny, tools, tool_errors,
   additions, deletions, write_lines, win, stopped`;
 
 function turnsFrom(where: Sql): string {

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { useAnalytics, useSessionPages, type SessionOrder, type SessionRow } from "../lib/api";
 import { useSlice, useSliceHref } from "../lib/slice";
-import { dur, int, pct, shortModel, stamp, tok, usd } from "../lib/format";
+import { costOrFree, dur, int, pct, shortModel, stamp, tok } from "../lib/format";
 import { modelColor } from "../lib/format";
 import { Caret, DataTable, type Column } from "../components/DataTable";
 import { Chip, Panel, RateBar, Skeleton, Spinner } from "../components/ui";
@@ -163,12 +163,14 @@ export default function Sessions() {
       {
         id: "cost",
         header: "cost",
-        size: 74,
-        accessorKey: "cost",
+        size: 128,
+        accessorFn: (s) => s.cost || s.cny,
         meta: { align: "right" },
         cell: ({ row }) => (
-          <span className={`tape tabular ${row.original.cost > 0 ? "text-good" : "text-ink-faint"}`}>
-            {row.original.cost > 0 ? usd(row.original.cost) : "free"}
+          <span
+            className={`tape tabular ${row.original.cost > 0 || row.original.cny > 0 ? "text-good" : "text-ink-faint"}`}
+          >
+            {costOrFree(row.original.cost, row.original.cny)}
           </span>
         ),
       },
@@ -330,7 +332,8 @@ export default function Sessions() {
         }
         info={
           <>
-            {int(head.totals.sessions)} sessions · {tok(head.totals.tokens)} tokens · {usd(head.totals.cost)}
+            {int(head.totals.sessions)} sessions · {tok(head.totals.tokens)} tokens ·{" "}
+            {costOrFree(head.totals.cost, head.totals.cny)}
             {q ? " · matching the filter" : ""}
           </>
         }
