@@ -10,7 +10,7 @@
     "materialize": "tsx src/cli/materialize.ts",
     "plans": "tsx src/cli/plans.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx src/tests/etl.ts && tsx src/tests/qoder.ts && tsx src/tests/sources.ts && tsx src/tests/v2parts.ts && tsx src/tests/invariants.ts",
+    "test": "tsx src/tests/etl.ts && tsx src/tests/qoder.ts && tsx src/tests/sources.ts && tsx src/tests/v2parts.ts && tsx src/tests/invariants.ts && tsx src/tests/nikoapi.ts",
     "test:smoke": "tsx src/tests/run.ts",
     "test:invariants": "tsx src/tests/invariants.ts"
   },

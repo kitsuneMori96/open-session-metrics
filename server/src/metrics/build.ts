@@ -4,6 +4,7 @@ import { type SrcTurn, type SrcSession, type SrcTool, type SrcPart, type SourceL
 import { openSource } from "../source-select";
 import { ETL_VERSION, getMetaNumber, initSchema, setMeta } from "./schema";
 import { catalogKey, loadCatalog, type Catalog } from "./catalog";
+import { nikoapiCost } from "./nikoapi";
 import { ensureRollups, refreshRollups } from "./rollup";
 
 /** Same-signature tool calls inside this window are candidates for retry probes. */
@@ -295,14 +296,19 @@ export async function build(
       const promptTotal = t.input + t.cacheRead + t.cacheWrite;
       const occupancy = promptTotal + t.output + t.reasoning;
       const contextWindow = t.contextWindow ?? m?.context ?? 128000;
-      const costComputed = m
-        ? (t.input * m.costInput +
-            t.output * m.costOutput +
-            t.reasoning * m.costOutput +
-            t.cacheRead * m.costCacheRead +
-            t.cacheWrite * m.costCacheWrite) /
-          1e6
-        : 0;
+      // Third-party gateway rows carry real token counts but no price; their
+      // billing expression beats the catalogue's flat per-token estimate.
+      const gatewayCost = t.provider === "qoder" ? nikoapiCost(t.model, t, t.created) : null;
+      const costComputed =
+        gatewayCost ??
+        (m
+          ? (t.input * m.costInput +
+              t.output * m.costOutput +
+              t.reasoning * m.costOutput +
+              t.cacheRead * m.costCacheRead +
+              t.cacheWrite * m.costCacheWrite) /
+            1e6
+          : 0);
       return {
         ...t,
         promptTotal,
