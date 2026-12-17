@@ -1,7 +1,7 @@
 import { createDecipheriv, createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { QODER_LOG_ROOTS, QODER_PROJECTS } from "./config";
+import { QODER_HOMES, QODER_LOG_ROOTS, QODER_PROJECTS } from "./config";
 import { qoderDesktopForks, qoderDesktopTitles } from "./qoder-titles";
 import {
   bodyPart,
@@ -34,8 +34,19 @@ import {
  *    write `input/output/cache_*` as 0; their only volume signal is
  *    `context_usage_ratio`, which becomes context tokens once multiplied by the
  *    ratio's denominator. Rows served by a custom API carry Anthropic-style
- *    token counts and no cost. Cost is `credits`, stored as integer micro-credits.
- * 3. **Some responses carry no usage at all.** When the model picker is on
+ *    token counts and no cost, but `input_tokens` includes cached reads/writes
+ *    (the gateway's prompt count), so the uncached input is the remainder after
+ *    subtracting both cache fields. Cost is `credits`, stored as integer
+ *    micro-credits.
+ * 3. **Compaction calls are billed but not assistant rows.** A `system` row with
+ *    `subtype: "compact_boundary"` carries a `compactUsage` for the summary call.
+ *    For custom providers it is a real gateway request whose model/provider are
+ *    inherited from the preceding assistant row; for Qoder's own models it is
+ *    already part of the credit pool and stays out of token lanes.
+ * 4. **Custom providers have different gateways.** Provider ids in Qoder's
+ *    `settings.json` name their base URL; only ones routed to nikoapi follow the
+ *    nikoapi CNY pricing expressions.
+ * 5. **Some responses carry no usage at all.** When the model picker is on
  *    `auto`, the CLI omits `usage` from the assistant rows — no ratio, no
  *    credits. The transcript alone would show those turns as a confident zero;
  *    the encrypted `state.json` beside the transcript holds the CLI's own
@@ -136,6 +147,40 @@ interface Usage {
   cacheWrite: number;
 }
 
+type Gateway = "nikoapi";
+
+const NIKOAPI_HOST = /(?:^|\.)nikoapi\./i;
+
+/** Provider id → gateway from Qoder's settings; only nikoapi base URLs are priced locally. */
+function loadGateways(): Map<string, Gateway | null> {
+  const out = new Map<string, Gateway | null>();
+  for (const home of QODER_HOMES) {
+    const file = path.join(home, "settings.json");
+    if (!existsSync(file)) continue;
+    let settings: any;
+    try {
+      settings = JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      continue;
+    }
+    const providers = settings?.providers;
+    if (!providers || typeof providers !== "object") continue;
+    for (const [id, raw] of Object.entries(providers)) {
+      const baseUrl = raw && typeof raw === "object" ? (raw as any).baseUrl : null;
+      let gateway: Gateway | null = null;
+      if (typeof baseUrl === "string") {
+        try {
+          gateway = NIKOAPI_HOST.test(new URL(baseUrl).hostname) ? "nikoapi" : null;
+        } catch {
+          /* malformed URL is not a known gateway */
+        }
+      }
+      out.set(id, gateway);
+    }
+  }
+  return out;
+}
+
 interface Block {
   type: string;
   text?: string;
@@ -152,11 +197,22 @@ interface Entry {
   /** Last row's timestamp: streaming end. Same as `ts` for a single-row response. */
   last: number;
   model: string | null;
+  providerId: string | null;
   stop: string | null;
   /** Explicit window in force when this response was requested (0 = none). */
   window: number;
   blocks: Block[];
   usage: Usage | null;
+}
+
+interface CompactRow {
+  id: string;
+  ts: number;
+  entry: Entry;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
 }
 
 interface ToolResult {
@@ -388,6 +444,7 @@ export class QoderSource implements SourceLike {
   private cache = new Map<string, { sig: string; parsed: Parsed }>();
   private evidence = new Map<string, Set<string>>();
   private logDirs: string[] | null = null;
+  private gateways: Map<string, Gateway | null> | null = null;
   private roots: string[];
   /**
    * The roots as one walk — see `snap()`. A reader is bound to one materialize.
@@ -402,7 +459,14 @@ export class QoderSource implements SourceLike {
   close() {
     this.cache.clear();
     this.evidence.clear();
+    this.gateways = null;
     this.snapshot = null;
+  }
+
+  private gatewayOf(providerId: string | null): Gateway | null | undefined {
+    if (!providerId) return undefined;
+    if (!this.gateways) this.gateways = loadGateways();
+    return this.gateways.get(providerId) ?? null;
   }
 
   /**
@@ -746,6 +810,8 @@ export class QoderSource implements SourceLike {
     let title: string | null = null;
     let lastPrompt: string | null = null;
     let directory = "";
+    let lastAssistant: Entry | null = null;
+    const compactRows: CompactRow[] = [];
     /** Window the user pinned in the model picker; 0 means "use the catalog". */
     let explicit = 0;
     /**
@@ -777,7 +843,14 @@ export class QoderSource implements SourceLike {
 
       if (type === "assistant") {
         const m = e.message ?? {};
-        const mid = typeof m.id === "string" && m.id ? m.id : e.uuid;
+        // Newer custom-provider streams leave `message.id` empty; the CLI still
+        // stamps a per-response `responseGroupId` shared by every content row.
+        const mid =
+          typeof m.id === "string" && m.id
+            ? m.id
+            : typeof e.responseGroupId === "string" && e.responseGroupId
+              ? e.responseGroupId
+              : e.uuid;
         if (!mid) continue;
         let entry = byId.get(mid);
         const rowTs = ms(e.timestamp);
@@ -790,6 +863,8 @@ export class QoderSource implements SourceLike {
             ts: rowTs,
             last: rowTs,
             model: rowModel,
+            providerId:
+              typeof e.customProviderId === "string" && e.customProviderId ? e.customProviderId : null,
             stop: m.stop_reason ?? null,
             window: explicit,
             blocks: [],
@@ -797,6 +872,9 @@ export class QoderSource implements SourceLike {
           };
           byId.set(mid, entry);
           order.push(entry);
+        }
+        if (typeof e.customProviderId === "string" && e.customProviderId) {
+          entry.providerId = e.customProviderId;
         }
         // The response arrives as several rows; the last one carries the completion
         // time, so the turn's streaming span is last − first rather than always 0.
@@ -817,6 +895,38 @@ export class QoderSource implements SourceLike {
             cacheRead: num(m.usage.cache_read_input_tokens),
             cacheWrite: num(m.usage.cache_creation_input_tokens),
           };
+        }
+        if (entry.model && !NOT_A_MODEL.has(entry.model)) lastAssistant = entry;
+        continue;
+      }
+
+      if (
+        type === "system" &&
+        e.subtype === "compact_boundary" &&
+        e.compactUsage &&
+        typeof e.compactUsage === "object"
+      ) {
+        const cu = e.compactUsage;
+        const cInput = num(cu.input_tokens);
+        const cOutput = num(cu.output_tokens);
+        const cCacheRead = num(cu.cache_read_input_tokens);
+        const cCacheWrite = num(cu.cache_creation_input_tokens);
+        if (
+          lastAssistant &&
+          lastAssistant.providerId &&
+          lastAssistant.model &&
+          !NOT_A_MODEL.has(lastAssistant.model) &&
+          (cInput > 0 || cOutput > 0 || cCacheRead > 0 || cCacheWrite > 0)
+        ) {
+          compactRows.push({
+            id: `compact-${typeof e.uuid === "string" && e.uuid ? e.uuid : compactRows.length}`,
+            ts: ms(e.timestamp) || lastAssistant.last,
+            entry: lastAssistant,
+            input: Math.max(0, cInput - cCacheRead - cCacheWrite),
+            output: cOutput,
+            cacheRead: cCacheRead,
+            cacheWrite: cCacheWrite,
+          });
         }
         continue;
       }
@@ -900,7 +1010,7 @@ export class QoderSource implements SourceLike {
         usage != null &&
         (usage.input > 0 || usage.output > 0 || usage.cacheRead > 0 || usage.cacheWrite > 0);
       const input = detailed
-        ? usage.input
+        ? Math.max(0, usage.input - usage.cacheRead - usage.cacheWrite)
         : ratio == null
           ? 0
           : Math.round(ratio * contextWindow);
@@ -1015,6 +1125,7 @@ export class QoderSource implements SourceLike {
         prompt: null,
         creditsMicro: micro(turnCredits),
         contextWindow,
+        gateway: this.gatewayOf(entry.providerId),
         _add: add,
         _del: del,
         _files: fileCount,
@@ -1028,7 +1139,40 @@ export class QoderSource implements SourceLike {
       additions += add;
       deletions += del;
       files += fileCount;
-      if (ratio != null) ratios.push({ ts: entry.ts, tokens: input });
+      if (ratio != null) ratios.push({ ts: entry.ts, tokens: input + cacheRead + cacheWrite });
+    }
+
+    for (const c of compactRows) {
+      if (floor && c.ts < floor) continue;
+      const turn: SrcTurn = {
+        id: c.id,
+        sessionId: id,
+        seq: 0,
+        created: c.ts,
+        completed: c.ts,
+        role: "assistant",
+        provider: "qoder",
+        model: c.entry.model,
+        variant: null,
+        agent: null,
+        input: c.input,
+        output: c.output,
+        reasoning: 0,
+        cacheRead: c.cacheRead,
+        cacheWrite: c.cacheWrite,
+        cost: 0,
+        finish: "compaction",
+        text: "",
+        tools: [],
+        parts: [],
+        prompt: null,
+        creditsMicro: 0,
+        contextWindow: c.entry.window || modelWindow(c.entry.model),
+        gateway: this.gatewayOf(c.entry.providerId),
+      };
+      items.push({ ts: c.ts, turn });
+      tInput += c.input;
+      if (c.entry.model) models.push(c.entry.model);
     }
 
     // Responses without usage are not zero-token responses; they are responses

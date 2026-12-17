@@ -895,12 +895,13 @@ async function main() {
   mkdirSync(customProj, { recursive: true });
   const sidC = "cccccccc-1111-2222-3333-444444444444";
   const cbase = { sessionId: sidC, cwd: "/tmp/custom", version: "1.1.86" };
-  const customRow = (uuid: string, id: string, at: number, model: string, usage: unknown) =>
+  const customRow = (uuid: string, id: string, at: number, model: string, usage: unknown, provider?: string) =>
     JSON.stringify({
       ...cbase,
       type: "assistant",
       uuid,
       timestamp: iso(at),
+      ...(provider ? { customProviderId: provider } : {}),
       message: {
         id,
         model,
@@ -909,6 +910,24 @@ async function main() {
         usage,
       },
     });
+  writeFileSync(
+    path.join(process.env.OSM_QODER_HOME!, "settings.json"),
+    JSON.stringify({
+      providers: {
+        "qoder-custom-niko": {
+          baseUrl: "https://jp.nikoapi.xyz/v1",
+          protocol: "openai-responses",
+          type: "openai-compatible",
+        },
+        "qoder-custom-other": {
+          baseUrl: "https://wowaiai.com/v1",
+          protocol: "openai-responses",
+          type: "openai-compatible",
+        },
+      },
+    }),
+    "utf8",
+  );
   writeFileSync(
     path.join(customProj, `${sidC}.jsonl`),
     [
@@ -920,13 +939,35 @@ async function main() {
         timestamp: iso(T0 + 1 * sec),
         message: { role: "user", content: "第三方 API 提问" },
       }),
-      customRow("cu-1", "cm1", T0 + 2 * sec, "gpt-6.2-sol", {
-        input_tokens: 13121,
-        cache_creation_input_tokens: 320,
-        cache_read_input_tokens: 10496,
-        output_tokens: 987,
-        context_usage_ratio: 0.065605,
-        request_id: "cr-1",
+      customRow(
+        "cu-1",
+        "cm1",
+        T0 + 2 * sec,
+        "gpt-6.2-sol",
+        {
+          input_tokens: 13121,
+          cache_creation_input_tokens: 320,
+          cache_read_input_tokens: 10496,
+          output_tokens: 987,
+          context_usage_ratio: 0.065605,
+          request_id: "cr-1",
+        },
+        "qoder-custom-niko",
+      ),
+      JSON.stringify({
+        ...cbase,
+        type: "system",
+        subtype: "compact_boundary",
+        uuid: "cc-1",
+        timestamp: iso(T0 + 2.5 * sec),
+        compactUsage: {
+          input_tokens: 13121,
+          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 10496,
+          output_tokens: 500,
+          context_usage_ratio: 0.065605,
+        },
+        modelRequestIds: ["cm-compact"],
       }),
       // Same transcript, Qoder's own model: counts are zero, ratio still wins.
       customRow("cu-2", "cm2", T0 + 3 * sec, "qfmodel", {
@@ -939,6 +980,73 @@ async function main() {
         context_usage_ratio: 0.5,
         request_id: "cr-2",
       }),
+      JSON.stringify({
+        ...cbase,
+        type: "system",
+        subtype: "compact_boundary",
+        uuid: "cc-native",
+        timestamp: iso(T0 + 3.5 * sec),
+        compactUsage: {
+          input_tokens: 90000,
+          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 0,
+          output_tokens: 400,
+          context_usage_ratio: 0.5,
+          credits: 1.5,
+        },
+        modelRequestIds: ["cm-native-compact"],
+      }),
+      customRow(
+        "cu-3",
+        "cm3",
+        T0 + 4 * sec,
+        "gpt-6.2-sol",
+        {
+          input_tokens: 1000,
+          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 0,
+          output_tokens: 10,
+          context_usage_ratio: 0.005,
+          request_id: "cr-3",
+        },
+        "qoder-custom-other",
+      ),
+      JSON.stringify({
+        ...cbase,
+        type: "assistant",
+        uuid: "cg-1",
+        timestamp: iso(T0 + 5 * sec),
+        responseGroupId: "rg-1",
+        customProviderId: "qoder-custom-niko",
+        message: {
+          id: "",
+          model: "gpt-6.2-sol",
+          stop_reason: null,
+          content: [{ type: "thinking", thinking: "split row" }],
+        },
+      }),
+      JSON.stringify({
+        ...cbase,
+        type: "assistant",
+        uuid: "cg-2",
+        timestamp: iso(T0 + 5 * sec),
+        responseGroupId: "rg-1",
+        customProviderId: "qoder-custom-niko",
+        message: {
+          id: "",
+          model: "gpt-6.2-sol",
+          stop_reason: "end_turn",
+          content: [{ type: "text", text: "grouped" }],
+          usage: {
+            input_tokens: 1000,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 400,
+            output_tokens: 100,
+            context_usage_ratio: 0.005,
+            request_id: "cr-4",
+          },
+        },
+      }),
     ].join("\n") + "\n",
     "utf8",
   );
@@ -947,25 +1055,60 @@ async function main() {
     .turns(new Set([sidC]))
     .filter((t) => t.role === "assistant")
     .sort((a, b) => a.created - b.created);
+  const turnById = (id: string) => customTurns.find((t) => t.id === id);
+  const nikoTurn = turnById("cm1");
+  const nativeTurn = turnById("cm2");
+  const otherTurn = turnById("cm3");
+  const compactTurn = customTurns.find((t) => t.id.startsWith("compact-"));
   ok(
-    "a third-party row keeps its input tokens",
-    customTurns[0]?.input === 13121,
-    String(customTurns[0]?.input),
+    "a third-party row subtracts cache tokens from input",
+    nikoTurn?.input === 2305,
+    String(nikoTurn?.input),
   );
   ok(
     "a third-party row keeps its output tokens",
-    customTurns[0]?.output === 987,
-    String(customTurns[0]?.output),
+    nikoTurn?.output === 987,
+    String(nikoTurn?.output),
   );
   ok(
     "a third-party row keeps its cache read and write counts",
-    customTurns[0]?.cacheRead === 10496 && customTurns[0]?.cacheWrite === 320,
-    `${customTurns[0]?.cacheRead}/${customTurns[0]?.cacheWrite}`,
+    nikoTurn?.cacheRead === 10496 && nikoTurn?.cacheWrite === 320,
+    `${nikoTurn?.cacheRead}/${nikoTurn?.cacheWrite}`,
   );
   ok(
     "a zero-token row still falls back to ratio × window",
-    customTurns[1]?.input === 90000 && customTurns[1]?.output === 0,
-    `${customTurns[1]?.input}/${customTurns[1]?.output}`,
+    nativeTurn?.input === 90000 && nativeTurn?.output === 0,
+    `${nativeTurn?.input}/${nativeTurn?.output}`,
+  );
+  ok(
+    "only providers pointed at nikoapi get the nikoapi gateway",
+    nikoTurn?.gateway === "nikoapi" &&
+      otherTurn?.gateway === null &&
+      nativeTurn?.gateway === undefined,
+    `${nikoTurn?.gateway}/${otherTurn?.gateway}/${nativeTurn?.gateway}`,
+  );
+  ok(
+    "a gateway compaction boundary becomes a hidden assistant turn",
+    compactTurn?.model === "gpt-6.2-sol" &&
+      compactTurn?.input === 2625 &&
+      compactTurn?.output === 500 &&
+      compactTurn?.cacheRead === 10496 &&
+      compactTurn?.cacheWrite === 0 &&
+      compactTurn?.gateway === "nikoapi",
+    `${compactTurn?.model}/${compactTurn?.input}/${compactTurn?.output}/${compactTurn?.cacheRead}/${compactTurn?.gateway}`,
+  );
+  ok(
+    "an empty message.id still groups rows by responseGroupId",
+    turnById("rg-1")?.input === 600 &&
+      turnById("rg-1")?.cacheRead === 400 &&
+      turnById("rg-1")?.output === 100 &&
+      customTurns.filter((t) => t.id === "rg-1").length === 1,
+    `${turnById("rg-1")?.input}/${turnById("rg-1")?.cacheRead}/${turnById("rg-1")?.output}`,
+  );
+  ok(
+    "a native compaction boundary stays out of the turn list",
+    customTurns.length === 5,
+    String(customTurns.length),
   );
   customSrc.close();
 

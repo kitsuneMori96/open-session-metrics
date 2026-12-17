@@ -51,6 +51,8 @@ export interface SrcTurn {
   prompt: string | null;
   /** The model window this turn's context was measured against, when the source records it. */
   contextWindow?: number;
+  /** Pricing gateway resolved for a third-party row: `nikoapi`, `null` for another provider, omitted for legacy rows. */
+  gateway?: "nikoapi" | null;
   /** Credits billed for this turn (Qoder). `cost` carries the same number at display precision. */
   creditsMicro?: number;
   /** per-turn diff stats collected from tool metadata (set by the reader) */

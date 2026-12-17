@@ -298,7 +298,11 @@ export async function build(
       const contextWindow = t.contextWindow ?? m?.context ?? 128000;
       // Third-party gateway rows carry real token counts but no price; their
       // CNY billing expression beats the catalogue's flat per-token estimate.
-      const gatewayCost = t.provider === "qoder" ? nikoapiCost(t.model, t, t.created) : null;
+      // Only rows whose provider settings point at nikoapi use that pricing.
+      const gatewayCost =
+        t.provider === "qoder" && (t.gateway === undefined || t.gateway === "nikoapi")
+          ? nikoapiCost(t.model, t, t.created)
+          : null;
       const costComputed =
         gatewayCost ??
         (m
