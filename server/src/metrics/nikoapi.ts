@@ -3,8 +3,10 @@
  *
  * Qoder records the real token counts for these rows but no price. The gateway
  * publishes a `billing_expr` per model and a `group_ratio` per group on its
- * public `/api/pricing`; expression coefficients are USD per 1M tokens at
- * group_ratio 1, so a turn costs `expr(tokens, time) * groupRatio / 1e6`.
+ * public `/api/pricing`; expression coefficients are CNY (yuan) per 1M tokens at
+ * group_ratio 1, so a turn costs `expr(tokens, time) * groupRatio / 1e6` yuan.
+ * `/api/status` confirms the currency: `quota_display_type: "CNY"` with
+ * `usd_exchange_rate: 1`, and the pricing page renders the coefficients with ¥.
  *
  * Rules and group multipliers were read from https://jp.nikoapi.xyz/api/pricing
  * on 2026-12-17; the models and groups are the ones this machine's keys route to.
@@ -366,7 +368,7 @@ export function evalBillingExpr(expr: string, vars: Vars, ts: number): number {
   return evalNode(ast, vars, ts);
 }
 
-/** Dollar cost of one turn, or null when the model has no nikoapi rule. */
+/** CNY (yuan) cost of one turn, or null when the model has no nikoapi rule. */
 export function nikoapiCost(
   model: string | null | undefined,
   tokens: NikoTokenCounts,

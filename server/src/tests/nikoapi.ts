@@ -1,7 +1,7 @@
 /**
- * nikoapi billing rules: expressions are USD per 1M tokens at group_ratio 1,
- * scaled by the group multiplier, with the time-of-day and long-context tiers
- * chosen from the turn's own timestamp and token counts.
+ * nikoapi billing rules: expressions are CNY (yuan) per 1M tokens at
+ * group_ratio 1, scaled by the group multiplier, with the time-of-day and
+ * long-context tiers chosen from the turn's own timestamp and token counts.
  *
  *   pnpm -F @osm/server test
  */
