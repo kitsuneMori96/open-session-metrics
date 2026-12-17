@@ -882,6 +882,93 @@ async function main() {
   );
   autoSrc.close();
 
+  /* ---------------------------------------------------------------- *
+   * Third-party providers write real token counts
+   *
+   * Rows routed to a custom API carry Anthropic-style `input_tokens`,
+   * `output_tokens` and cache counts, with no credits; Qoder's own models
+   * write zeros there and only a context ratio. The parser has to prefer the
+   * real counts when present and keep the ratio fallback when they are zero.
+   * ---------------------------------------------------------------- */
+  const customRoot = path.join(dir, "custom-projects");
+  const customProj = path.join(customRoot, "-tmp-custom");
+  mkdirSync(customProj, { recursive: true });
+  const sidC = "cccccccc-1111-2222-3333-444444444444";
+  const cbase = { sessionId: sidC, cwd: "/tmp/custom", version: "1.1.86" };
+  const customRow = (uuid: string, id: string, at: number, model: string, usage: unknown) =>
+    JSON.stringify({
+      ...cbase,
+      type: "assistant",
+      uuid,
+      timestamp: iso(at),
+      message: {
+        id,
+        model,
+        stop_reason: "end_turn",
+        content: [{ type: "text", text: id }],
+        usage,
+      },
+    });
+  writeFileSync(
+    path.join(customProj, `${sidC}.jsonl`),
+    [
+      JSON.stringify({ ...cbase, type: "runtime-config", model: "gpt-6.2-sol", contextWindow: null, timestamp: T0 }),
+      JSON.stringify({
+        ...cbase,
+        type: "user",
+        uuid: "cu1",
+        timestamp: iso(T0 + 1 * sec),
+        message: { role: "user", content: "第三方 API 提问" },
+      }),
+      customRow("cu-1", "cm1", T0 + 2 * sec, "gpt-6.2-sol", {
+        input_tokens: 13121,
+        cache_creation_input_tokens: 320,
+        cache_read_input_tokens: 10496,
+        output_tokens: 987,
+        context_usage_ratio: 0.065605,
+        request_id: "cr-1",
+      }),
+      // Same transcript, Qoder's own model: counts are zero, ratio still wins.
+      customRow("cu-2", "cm2", T0 + 3 * sec, "qfmodel", {
+        input_tokens: 0,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0,
+        output_tokens: 0,
+        credits: 0.5,
+        original_credits: 0.5,
+        context_usage_ratio: 0.5,
+        request_id: "cr-2",
+      }),
+    ].join("\n") + "\n",
+    "utf8",
+  );
+  const customSrc = new QoderSource(customRoot);
+  const customTurns = customSrc
+    .turns(new Set([sidC]))
+    .filter((t) => t.role === "assistant")
+    .sort((a, b) => a.created - b.created);
+  ok(
+    "a third-party row keeps its input tokens",
+    customTurns[0]?.input === 13121,
+    String(customTurns[0]?.input),
+  );
+  ok(
+    "a third-party row keeps its output tokens",
+    customTurns[0]?.output === 987,
+    String(customTurns[0]?.output),
+  );
+  ok(
+    "a third-party row keeps its cache read and write counts",
+    customTurns[0]?.cacheRead === 10496 && customTurns[0]?.cacheWrite === 320,
+    `${customTurns[0]?.cacheRead}/${customTurns[0]?.cacheWrite}`,
+  );
+  ok(
+    "a zero-token row still falls back to ratio × window",
+    customTurns[1]?.input === 90000 && customTurns[1]?.output === 0,
+    `${customTurns[1]?.input}/${customTurns[1]?.output}`,
+  );
+  customSrc.close();
+
   const singleRoot = await import("../config");
   ok(
     "an explicit OSM_QODER_HOME keeps a test off the real /mnt/c",

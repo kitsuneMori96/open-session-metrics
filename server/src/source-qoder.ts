@@ -30,10 +30,11 @@ import {
  *    2–4 `assistant` rows, one content block each; only the last row carries
  *    `usage`. Grouping by id is what keeps the turn count honest (1 706 events
  *    → 782 turns in the sample session).
- * 2. **Tokens are not recorded.** `input/output/cache_*` are always 0. The
- *    only volume signal is `context_usage_ratio`, which becomes context tokens
- *    once multiplied by the ratio's denominator. Cost is `credits`, stored as
- *    integer micro-credits.
+ * 2. **Tokens are only recorded for third-party providers.** Qoder's own models
+ *    write `input/output/cache_*` as 0; their only volume signal is
+ *    `context_usage_ratio`, which becomes context tokens once multiplied by the
+ *    ratio's denominator. Rows served by a custom API carry Anthropic-style
+ *    token counts and no cost. Cost is `credits`, stored as integer micro-credits.
  * 3. **Some responses carry no usage at all.** When the model picker is on
  *    `auto`, the CLI omits `usage` from the assistant rows — no ratio, no
  *    credits. The transcript alone would show those turns as a confident zero;
@@ -128,6 +129,11 @@ interface Usage {
   original: number;
   ratio: number | null;
   request: string | null;
+  /** Anthropic-style counts written by third-party providers; 0 on Qoder's own models. */
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
 }
 
 interface Block {
@@ -806,6 +812,10 @@ export class QoderSource implements SourceLike {
             original: num(m.usage.original_credits ?? m.usage.credits),
             ratio: typeof m.usage.context_usage_ratio === "number" ? m.usage.context_usage_ratio : null,
             request: typeof m.usage.request_id === "string" ? m.usage.request_id : null,
+            input: num(m.usage.input_tokens),
+            output: num(m.usage.output_tokens),
+            cacheRead: num(m.usage.cache_read_input_tokens),
+            cacheWrite: num(m.usage.cache_creation_input_tokens),
           };
         }
         continue;
@@ -883,9 +893,20 @@ export class QoderSource implements SourceLike {
       // request actually carried. Resolved per entry, because a session can switch
       // model (and therefore denominator) mid-conversation.
       const contextWindow = entry.window || modelWindow(entry.model);
-      // Context length is the only token-ish number the source records. It is the
-      // prompt side of this call (cumulative), not a per-request billed input.
-      const input = ratio == null ? 0 : Math.round(ratio * contextWindow);
+      // Qoder's own models only record a context ratio; third-party providers write
+      // Anthropic-style token counts (input/output/cache) instead. Prefer the real
+      // counts whenever the row carries them.
+      const detailed =
+        usage != null &&
+        (usage.input > 0 || usage.output > 0 || usage.cacheRead > 0 || usage.cacheWrite > 0);
+      const input = detailed
+        ? usage.input
+        : ratio == null
+          ? 0
+          : Math.round(ratio * contextWindow);
+      const output = detailed ? usage.output : 0;
+      const cacheRead = detailed ? usage.cacheRead : 0;
+      const cacheWrite = detailed ? usage.cacheWrite : 0;
       const toolCalls: SrcTool[] = [];
       const parts: SrcPart[] = [];
       const seenCalls = new Set<string>();
@@ -982,10 +1003,10 @@ export class QoderSource implements SourceLike {
         variant: null,
         agent: null,
         input,
-        output: 0,
+        output,
         reasoning: 0,
-        cacheRead: 0,
-        cacheWrite: 0,
+        cacheRead,
+        cacheWrite,
         cost: turnCredits,
         finish: entry.stop,
         text,
