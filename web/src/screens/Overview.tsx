@@ -157,6 +157,7 @@ export default function Overview() {
   const seriesTokens = series?.buckets.map((b) => b.total) ?? [];
   const seriesCost = series?.buckets.map((b) => b.cost) ?? [];
   const seriesTurns = series?.buckets.map((b) => b.turns) ?? [];
+  const seriesTools = series?.buckets.map((b) => b.tools) ?? [];
   const seriesErrors = series?.buckets.map((b) => b.errors) ?? [];
   const seriesSessions = series?.buckets.map((b) => b.sessions) ?? [];
   const hasBaseline = slice.from > 0;
@@ -202,7 +203,7 @@ export default function Overview() {
             value={int(totals.tools)}
             delta={kpis.tools.delta}
             prev={int(kpis.tools.prev)}
-            spark={<Sparkline values={tools.map((t) => t.calls)} color="var(--color-ink-soft)" />}
+            spark={<Sparkline values={seriesTools} color="var(--color-ink-soft)" />}
             onClick={() => navigate(href("/tools"))}
             note="open the tools screen"
           />
