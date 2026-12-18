@@ -194,6 +194,16 @@ export default function Overview() {
     active: facets.model === m.id,
     onClick: () => setFacet("model", facets.model === m.id ? null : m.id),
   });
+  const cnyModelRows = cnyModels.map((m) =>
+    modelRow(m, perM(m, "cny"), yuanPerM(m.cny, m.tokens)),
+  );
+  const nativeModelRows = nativeModels.map((m) =>
+    modelRow(m, perM(m, "cost"), usdPerM(m.cost, m.tokens)),
+  );
+  const modelColWidths = {
+    w1: Math.max(1, ...[...cnyModelRows, ...nativeModelRows].map((r) => r.right.length)),
+    w2: Math.max(1, ...[...cnyModelRows, ...nativeModelRows].map((r) => r.right2.length)),
+  };
 
   const rankedTools = [...tools].sort((a, b) =>
     toolSort === "p95" ? b.p95Ms - a.p95Ms || b.calls - a.calls : b.calls - a.calls,
@@ -461,10 +471,9 @@ export default function Overview() {
                         right={`${cnyModels.length} models`}
                       />
                       <RankBars
-                        rows={cnyModels.map((m) =>
-                          modelRow(m, perM(m, "cny"), yuanPerM(m.cny, m.tokens)),
-                        )}
+                        rows={cnyModelRows}
                         max={cnyModelPeak}
+                        widths={modelColWidths}
                         empty="no nikoapi models in this window"
                       />
                     </>
@@ -473,10 +482,9 @@ export default function Overview() {
                     <>
                       <SectionHeader title={`native · ${perMLabel()}`} right={`${nativeModels.length} models`} />
                       <RankBars
-                        rows={nativeModels.map((m) =>
-                          modelRow(m, perM(m, "cost"), usdPerM(m.cost, m.tokens)),
-                        )}
+                        rows={nativeModelRows}
                         max={nativeModelPeak}
+                        widths={modelColWidths}
                         empty="no native models in this window"
                       />
                     </>

@@ -42,12 +42,15 @@ export function RankBars({
   max,
   empty = "no data in this window",
   track = 96,
+  widths,
 }: {
   rows: RankRow[];
   format?: (v: number) => string;
   max?: number;
   empty?: string;
   track?: number;
+  /** Shared readout column widths (in `ch`), so stacked lists line up. */
+  widths?: { w1: number; w2?: number };
 }) {
   const tip = useTip();
   const peak = Math.max(max ?? 0, ...rows.map((r) => r.value)) || 1;
@@ -59,9 +62,11 @@ export function RankBars({
   // an exact column width, and a second readout gets a column of its own with the
   // separator between them — otherwise "2,407 · 17s" and "949 · 8.5s" never line up.
   const readout = (r: RankRow) => r.right ?? format(r.value);
-  const w1 = Math.max(...rows.map((r) => readout(r).length), 1);
-  const split = rows.some((r) => r.right2 !== undefined);
-  const w2 = split ? Math.max(...rows.map((r) => r.right2?.length ?? 0), 1) : 0;
+  const w1 = widths?.w1 ?? Math.max(...rows.map((r) => readout(r).length), 1);
+  const split = widths ? widths.w2 !== undefined : rows.some((r) => r.right2 !== undefined);
+  const w2 = split
+    ? (widths?.w2 ?? Math.max(...rows.map((r) => r.right2?.length ?? 0), 1))
+    : 0;
   const cols = `minmax(0,1fr) ${track}px ${w1}ch${split ? ` 1ch ${w2}ch` : ""}`;
 
   return (
