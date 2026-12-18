@@ -8,6 +8,7 @@ import {
   costOrZero,
   dur,
   int,
+  moneyUnit,
   pct,
   pctInt,
   perMLabel,
@@ -19,6 +20,7 @@ import {
   usdPerM,
   yuan,
   yuanPerM,
+  yuanPerMLabel,
 } from "../lib/format";
 import { useSlice, useSliceHref } from "../lib/slice";
 import { useScope } from "../lib/scope";
@@ -41,6 +43,7 @@ import { BaseHints, StatusBar } from "../components/Chrome";
  */
 
 type Split = "class" | "model" | "cost" | "cny";
+type SpendSort = "tokens" | "cost" | "cny";
 
 /** The ten-row window every ranked list in the breakdown grid shares; a row is 21px. */
 const LIST_WINDOW = 10 * 21;
@@ -85,10 +88,10 @@ export default function Overview() {
   const [muted, setMuted] = useState<Set<string>>(new Set());
   const [hoverSession, setHoverSession] = useState<string | null>(null);
   const [modelSort, setModelSort] = useState<"tokens" | "per">("tokens");
-  const [projectSort, setProjectSort] = useState<"tokens" | "cost">("tokens");
+  const [projectSort, setProjectSort] = useState<SpendSort>("tokens");
   const [toolSort, setToolSort] = useState<"calls" | "p95">("calls");
-  const [agentSort, setAgentSort] = useState<"tokens" | "cost">("tokens");
-  const [sessionSort, setSessionSort] = useState<"tokens" | "cost">("tokens");
+  const [agentSort, setAgentSort] = useState<SpendSort>("tokens");
+  const [sessionSort, setSessionSort] = useState<SpendSort>("tokens");
 
   const params = useSearchParams()[0];
   // Duration on y by default: tokens-vs-cost is the same line (a free model bills 0),
@@ -135,20 +138,35 @@ export default function Overview() {
   if (isLoading || !data) return <Skeleton />;
 
   const { totals, kpis, efficiency, tools, projects, models, agents, sessions } = data;
-  // Every breakdown panel prints two columns and can rank by either. The bar follows the
-  // active key so the list stays monotonic, while both readouts keep their own column.
-  const spendValue = (r: { cost: number; cny: number }): number => r.cost || r.cny;
-  const rankedProjects = [...projects].sort((a, b) =>
-    projectSort === "cost" ? spendValue(b) - spendValue(a) || b.tokens - a.tokens : b.tokens - a.tokens,
-  );
-  const shownProjects = rankedProjects;
-  const projectPeak = Math.max(
-    1,
-    ...shownProjects.map((p) => (projectSort === "cost" ? spendValue(p) : p.tokens)),
-  );
+  // Credits and yuan have no exchange rate, so no ranking key ever adds them up:
+  // a money sort names one currency, and model unit prices are split into groups.
+  const spendOf = (r: { cost: number; cny: number }, key: "cost" | "cny"): number =>
+    key === "cny" ? r.cny : r.cost;
+  const rankBy = <T extends { tokens: number; cost: number; cny: number }>(
+    rows: T[],
+    sort: SpendSort,
+  ): T[] =>
+    [...rows].sort((a, b) =>
+      sort === "tokens"
+        ? b.tokens - a.tokens
+        : spendOf(b, sort) - spendOf(a, sort) || b.tokens - a.tokens,
+    );
+  const barValue = (r: { tokens: number; cost: number; cny: number }, sort: SpendSort): number =>
+    sort === "tokens" ? r.tokens : spendOf(r, sort);
+  const spendSortOptions: { key: SpendSort; label: string }[] = [
+    { key: "tokens", label: "by tokens" },
+    ...(hasCny ? [{ key: "cny" as const, label: "by ¥" }] : []),
+    { key: "cost", label: hasCny ? (moneyUnit() === "credit" ? "by cr" : "by $") : "by cost" },
+  ];
 
-  const perM = (m: { cost: number; cny: number; tokens: number }): number =>
-    m.tokens > 0 ? (spendValue(m) / m.tokens) * 1e6 : -1;
+  // Every breakdown panel prints two readouts and can rank by tokens or by one
+  // currency at a time. The bar follows the active key so the list stays monotonic.
+  const rankedProjects = rankBy(projects, projectSort);
+  const shownProjects = rankedProjects;
+  const projectPeak = Math.max(1, ...shownProjects.map((p) => barValue(p, projectSort)));
+
+  const perM = (m: { cost: number; cny: number; tokens: number }, key: "cost" | "cny"): number =>
+    m.tokens > 0 ? (spendOf(m, key) / m.tokens) * 1e6 : 0;
   const perMText = (m: { cost: number; cny: number; tokens: number }): string =>
     [
       m.cny > 0 ? yuanPerM(m.cny, m.tokens) : "",
@@ -156,11 +174,26 @@ export default function Overview() {
     ]
       .filter(Boolean)
       .join(" + ") || usdPerM(m.cost, m.tokens);
-  const rankedModels = [...models].sort((a, b) =>
-    modelSort === "per" ? perM(b) - perM(a) || b.tokens - a.tokens : b.tokens - a.tokens,
-  );
-  const shownModels = rankedModels;
-  const modelPeak = Math.max(1, ...shownModels.map((m) => (modelSort === "per" ? perM(m) : m.tokens)));
+  const tokenModels = [...models].sort((a, b) => b.tokens - a.tokens);
+  const tokenModelPeak = Math.max(1, ...tokenModels.map((m) => m.tokens));
+  const cnyModels = models
+    .filter((m) => m.cny > 0)
+    .sort((a, b) => perM(b, "cny") - perM(a, "cny") || b.tokens - a.tokens);
+  const nativeModels = models
+    .filter((m) => m.cny === 0)
+    .sort((a, b) => perM(b, "cost") - perM(a, "cost") || b.tokens - a.tokens);
+  const cnyModelPeak = Math.max(0, ...cnyModels.map((m) => perM(m, "cny")));
+  const nativeModelPeak = Math.max(0, ...nativeModels.map((m) => perM(m, "cost")));
+  const modelRow = (m: (typeof models)[number], value: number, per: string) => ({
+    key: m.id,
+    label: shortModel(m.id),
+    value,
+    right: tok(m.tokens),
+    right2: per,
+    sub: `${int(m.calls)} turns · ${m.sessions} sessions · ${costOrFree(m.cost, m.cny)}`,
+    active: facets.model === m.id,
+    onClick: () => setFacet("model", facets.model === m.id ? null : m.id),
+  });
 
   const rankedTools = [...tools].sort((a, b) =>
     toolSort === "p95" ? b.p95Ms - a.p95Ms || b.calls - a.calls : b.calls - a.calls,
@@ -168,21 +201,10 @@ export default function Overview() {
   const shownTools = rankedTools;
   const toolPeak = Math.max(1, ...shownTools.map((t) => (toolSort === "p95" ? t.p95Ms : t.calls)));
 
-  const rankedAgents = [...agents].sort((a, b) =>
-    agentSort === "cost" ? spendValue(b) - spendValue(a) || b.tokens - a.tokens : b.tokens - a.tokens,
-  );
-  const agentPeak = Math.max(
-    1,
-    ...rankedAgents.map((a) => (agentSort === "cost" ? spendValue(a) : a.tokens)),
-  );
+  const rankedAgents = rankBy(agents, agentSort);
+  const agentPeak = Math.max(1, ...rankedAgents.map((a) => barValue(a, agentSort)));
 
-  const shownSessions = [...sessions]
-    .sort((a, b) =>
-      sessionSort === "cost"
-        ? spendValue(b) - spendValue(a) || b.tokens - a.tokens
-        : b.tokens - a.tokens,
-    )
-    .slice(0, 12);
+  const shownSessions = rankBy(sessions, sessionSort).slice(0, 12);
   const seriesTokens = series?.buckets.map((b) => b.total) ?? [];
   const seriesCost = series?.buckets.map((b) => b.cost) ?? [];
   const seriesCny = series?.buckets.map((b) => b.cny) ?? [];
@@ -387,10 +409,7 @@ export default function Overview() {
               <SortToggle
                 value={projectSort}
                 onChange={setProjectSort}
-                options={[
-                  { key: "tokens", label: "by tokens" },
-                  { key: "cost", label: "by cost" },
-                ] as const}
+                options={spendSortOptions}
               />
             }
           >
@@ -399,7 +418,7 @@ export default function Overview() {
                 rows={shownProjects.map((p) => ({
                   key: p.project,
                   label: p.project,
-                  value: projectSort === "cost" ? spendValue(p) : p.tokens,
+                  value: barValue(p, projectSort),
                   sub: `${p.sessions} sessions · ${int(p.turns)} turns · ${costOrFree(p.cost, p.cny)}`,
                   right: tok(p.tokens),
                   right2: costOrFree(p.cost, p.cny),
@@ -424,7 +443,7 @@ export default function Overview() {
                 onChange={setModelSort}
                 options={[
                   { key: "tokens", label: "by tokens" },
-                  { key: "per", label: hasCny ? "by ¥/cr per M" : perMLabel() },
+                  { key: "per", label: "by unit price" },
                 ] as const}
               />
             }
@@ -433,23 +452,49 @@ export default function Overview() {
                 cards give their lists, so models shows the same ten and scrolls the
                 rest instead of shrinking the card. */}
             <ScrollBox maxHeight={LIST_WINDOW} className="pr-1">
-              <RankBars
-                rows={shownModels.map((m) => ({
-                  key: m.id,
-                  label: shortModel(m.id),
-                  value: modelSort === "per" ? perM(m) : m.tokens,
-                  right: tok(m.tokens),
-                  right2: perMText(m),
-                  sub: `${int(m.calls)} turns · ${m.sessions} sessions · ${costOrFree(m.cost, m.cny)}`,
-                  active: facets.model === m.id,
-                  onClick: () => setFacet("model", facets.model === m.id ? null : m.id),
-                }))}
-                max={modelPeak}
-                empty="no model usage in this window"
-              />
+              {modelSort === "per" ? (
+                <>
+                  {cnyModels.length > 0 && (
+                    <>
+                      <SectionHeader
+                        title={`nikoapi · ${yuanPerMLabel()}`}
+                        right={`${cnyModels.length} models`}
+                      />
+                      <RankBars
+                        rows={cnyModels.map((m) =>
+                          modelRow(m, perM(m, "cny"), yuanPerM(m.cny, m.tokens)),
+                        )}
+                        max={cnyModelPeak}
+                        empty="no nikoapi models in this window"
+                      />
+                    </>
+                  )}
+                  {nativeModels.length > 0 && (
+                    <>
+                      <SectionHeader title={`native · ${perMLabel()}`} right={`${nativeModels.length} models`} />
+                      <RankBars
+                        rows={nativeModels.map((m) =>
+                          modelRow(m, perM(m, "cost"), usdPerM(m.cost, m.tokens)),
+                        )}
+                        max={nativeModelPeak}
+                        empty="no native models in this window"
+                      />
+                    </>
+                  )}
+                  {models.length === 0 && (
+                    <div className="tape py-px text-ink-faint">no model usage in this window</div>
+                  )}
+                </>
+              ) : (
+                <RankBars
+                  rows={tokenModels.map((m) => modelRow(m, m.tokens, perMText(m)))}
+                  max={tokenModelPeak}
+                  empty="no model usage in this window"
+                />
+              )}
             </ScrollBox>
             <div className="micro mt-1">
-              {shownModels.length > 10 ? `scroll for all ${shownModels.length} · ` : ""}click a model to filter every screen
+              {models.length > 10 ? `scroll for all ${models.length} · ` : ""}click a model to filter every screen
             </div>
           </Panel>
 
@@ -495,10 +540,7 @@ export default function Overview() {
               <SortToggle
                 value={agentSort}
                 onChange={setAgentSort}
-                options={[
-                  { key: "tokens", label: "by tokens" },
-                  { key: "cost", label: "by cost" },
-                ] as const}
+                options={spendSortOptions}
               />
             }
           >
@@ -506,7 +548,7 @@ export default function Overview() {
               rows={rankedAgents.map((a) => ({
                 key: a.agent,
                 label: a.agent,
-                value: agentSort === "cost" ? spendValue(a) : a.tokens,
+                value: barValue(a, agentSort),
                 right: `${tok(a.tokens)}`,
                 right2: costOrZero(a.cost, a.cny),
                 sub: `${int(a.turns)} turns · ${int(a.tools)} calls · ${a.errors} errors`,
@@ -611,10 +653,7 @@ export default function Overview() {
               <SortToggle
                 value={sessionSort}
                 onChange={setSessionSort}
-                options={[
-                  { key: "tokens", label: "by tokens" },
-                  { key: "cost", label: "by cost" },
-                ] as const}
+                options={spendSortOptions}
               />
               <span className="tape text-ink-faint">
                 top {shownSessions.length} of {int(totals.sessions)} · hover to locate in the plot

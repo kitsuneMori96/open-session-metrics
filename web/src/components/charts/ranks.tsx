@@ -50,7 +50,7 @@ export function RankBars({
   track?: number;
 }) {
   const tip = useTip();
-  const peak = Math.max(max ?? 0, ...rows.map((r) => r.value), 1);
+  const peak = Math.max(max ?? 0, ...rows.map((r) => r.value)) || 1;
   if (rows.length === 0) return <div className="tape py-px text-ink-faint">{empty}</div>;
 
   // Every row is its own grid element, so the tracks have to be spelled out: a
