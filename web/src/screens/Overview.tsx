@@ -66,13 +66,11 @@ export default function Overview() {
   const href = useSliceHref();
   const navigate = useNavigate();
   /**
-   * What the series stacks by, and the one place a store's shape changes the default.
-   *
-   * A Qoder store defaults to `model`: most turns carry only the reconstructed context
-   * occupancy, so stacking by class would mostly draw one `input` band. Recent
-   * third-party rows do record token classes, so the option stays available when
-   * `tokenClasses` is true — only the default is model. An OpenCode store defaults to
-   * `class` when it records token classes, and falls back to `model` otherwise.
+   * What the series stacks by. Every source defaults to `model`: several models over
+   * one timeline carries more information than a single token-class band, and Qoder's
+   * reconstructed occupancy especially would mostly draw one `input` band. The
+   * `token class` option stays available when the store records token classes
+   * (`SourceView.tokenClasses`), but it is never the initial choice.
    * The scope's own answer is preferred over `status` because the source list resolves
    * before the first frame — no flicker after the paint.
    */
@@ -84,9 +82,7 @@ export default function Overview() {
   const split: Split =
     picked && (picked !== "class" || classes) && (picked !== "cny" || hasCny)
       ? picked
-      : scope.kind === "qoder" || !classes
-        ? "model"
-        : "class";
+      : "model";
   const [muted, setMuted] = useState<Set<string>>(new Set());
   const [hoverSession, setHoverSession] = useState<string | null>(null);
   const [modelSort, setModelSort] = useState<"tokens" | "per">("tokens");
@@ -312,8 +308,8 @@ export default function Overview() {
             <span className="tape text-ink-faint">stack by</span>
             {(
               [
-                ["class", "token class"],
                 ["model", "model"],
+                ["class", "token class"],
                 ["cost", "cost"],
                 ["cny", "nikoapi ¥"],
               ] as const

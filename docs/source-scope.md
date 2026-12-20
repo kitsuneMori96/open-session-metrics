@@ -124,12 +124,11 @@ DATA_DIR/
   一次明确的动作。
 
 两个库装的东西也不一样，这是**源的能力**，不是展示偏好。Qoder 的大多数轮次只有上下文占用
-一个数（`context_usage_ratio × contextWindow`），默认按 `model` 堆叠——多个模型铺在一条
-时间轴上有信息量。服务端对 `turns` 做一次 `LIMIT 1` 探测，把结论作为 `tokenClasses` 同时
-写进 `/api/status` 与 `/api/sources`：为 false 时 `class` 选项直接不出现，为 true 时
-（近期第三方 API 行带真实 token 分类）选项保留。Overview 的默认值按源决定：Qoder 恒为
-`model`，OpenCode 在记录 token 分类时为 `class`；`/api/sources` 启动时先于首帧解析，所以
-不会先画错默认再翻转。
+一个数（`context_usage_ratio × contextWindow`）。服务端对 `turns` 做一次 `LIMIT 1` 探测，
+把结论作为 `tokenClasses` 同时写进 `/api/status` 与 `/api/sources`：为 false 时 `class`
+选项直接不出现，为 true 时（近期第三方 API 行带真实 token 分类，OpenCode 亦然）选项保留。
+Overview 的 `stack by` 所有源都默认 `model`，且 `model` 选项排在最前；`/api/sources` 启动时
+先于首帧解析，所以不会先画错默认再翻转。
 
 ## 7. API 契约
 
@@ -173,7 +172,7 @@ DATA_DIR/
 | 8 | 会话详情不跨库 | 在详情页切源 → 退回 `/sessions` |
 | 9 | `?src=` 仍可调试 | `curl /api/status?src=qoder` 返回 24 会话 / 6 693 轮 / `unit: credit` |
 | 10 | 未建库不报错、不建空库 | 分析接口 503，`hasStore("opencode")` 保持 false |
-| 11 | 源的形状决定默认，不是样式 | qoder：`stack by` 默认 `model`（有 token 分类时仍可选 `token class`）；opencode：默认 `token class` |
+| 11 | 默认不是源的特例，是统一选择 | 所有源 `stack by` 默认 `model` 且 `model` 排最前（有 token 分类时仍可选 `token class`） |
 
 ## 10. 有意不做的
 
