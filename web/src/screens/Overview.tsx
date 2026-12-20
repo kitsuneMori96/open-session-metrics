@@ -68,11 +68,13 @@ export default function Overview() {
   /**
    * What the series stacks by, and the one place a store's shape changes the default.
    *
-   * A Qoder store has no token classes (see `SourceView.tokenClasses`), so `class` is
-   * not offered there at all and `model` is the honest default: six models over a
-   * window says something, one `input` band over four empty legend rows says nothing.
+   * A Qoder store defaults to `model`: most turns carry only the reconstructed context
+   * occupancy, so stacking by class would mostly draw one `input` band. Recent
+   * third-party rows do record token classes, so the option stays available when
+   * `tokenClasses` is true — only the default is model. An OpenCode store defaults to
+   * `class` when it records token classes, and falls back to `model` otherwise.
    * The scope's own answer is preferred over `status` because the source list resolves
-   * before the first frame — no flicker from class to model after the paint.
+   * before the first frame — no flicker after the paint.
    */
   const scope = useScope();
   const status = useStatus();
@@ -82,9 +84,9 @@ export default function Overview() {
   const split: Split =
     picked && (picked !== "class" || classes) && (picked !== "cny" || hasCny)
       ? picked
-      : classes
-        ? "class"
-        : "model";
+      : scope.kind === "qoder" || !classes
+        ? "model"
+        : "class";
   const [muted, setMuted] = useState<Set<string>>(new Set());
   const [hoverSession, setHoverSession] = useState<string | null>(null);
   const [modelSort, setModelSort] = useState<"tokens" | "per">("tokens");
