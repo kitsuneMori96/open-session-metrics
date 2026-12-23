@@ -303,6 +303,16 @@ export class SourceReader implements SourceLike {
   readonly schema: "v1" | "v2";
   /** v2 grew a separate part table; older v2 rows still inline their parts in `data.content`. */
   private readonly hasPartStream: boolean;
+  /**
+   * Message high-water mark from a `changedSessions` scan on this connection.
+   * The incremental tick asks `changedSessions` and then `maxMessageTime` on the
+   * same reader; reusing the scanned max skips a second full pass over the table.
+   * A write that lands after the scan is still caught by the next tick because
+   * the stored watermark stops at what this snapshot saw.
+   */
+  private scannedMsgMax: number | null = null;
+  /** Source fingerprint captured before the `changedSessions` scan that set the max above. */
+  private scannedStamp: string | null = null;
 
   constructor(dbPath: string) {
     this.path = dbPath;
@@ -361,8 +371,19 @@ export class SourceReader implements SourceLike {
   maxMessageTime(): number {
     const msgTable = this.schema === "v2" ? "session_message" : "message";
     const msgCol = this.schema === "v2" ? "time_updated" : "time_created";
-    const msgMax =
-      (this.db.prepare(`SELECT MAX(${msgCol}) AS m FROM ${msgTable}`).get() as { m: number | null })?.m ?? 0;
+    // `changedSessions` already walked the message table on this reader and
+    // recorded the max of every row above the watermark; use that snapshot
+    // instead of scanning the whole table a second time — but only while the
+    // source files still match the stamp taken before that walk. A write in
+    // between must not be marked as already covered by the older max.
+    const hintValid =
+      this.scannedMsgMax != null &&
+      this.scannedStamp != null &&
+      this.scannedStamp === this.sourceStamp();
+    const msgMax = hintValid
+      ? this.scannedMsgMax!
+      : ((this.db.prepare(`SELECT MAX(${msgCol}) AS m FROM ${msgTable}`).get() as { m: number | null })?.m ??
+        0);
     let sessMax = 0;
     try {
       sessMax =
@@ -383,11 +404,23 @@ export class SourceReader implements SourceLike {
     if (since <= 0) return out;
     const msgTable = this.schema === "v2" ? "session_message" : "message";
     const msgCol = this.schema === "v2" ? "time_updated" : "time_created";
+    // Capture the fingerprint *before* scanning: a concurrent write lands after
+    // this stamp and makes `maxMessageTime` re-read (and the next tick re-scan).
+    const scanStamp = this.sourceStamp();
+    let msgMax = 0;
+    // One pass returns both the dirty session ids and the newest row timestamp;
+    // `maxMessageTime` then reuses `scannedMsgMax` instead of scanning again.
     for (const r of this.db
-      .prepare(`SELECT DISTINCT session_id FROM ${msgTable} WHERE ${msgCol} > ?`)
+      .prepare(`SELECT session_id, ${msgCol} AS t FROM ${msgTable} WHERE ${msgCol} > ?`)
       .all(since) as any[]) {
       if (r.session_id) out.add(String(r.session_id));
+      const t = num(r.t);
+      if (t > msgMax) msgMax = t;
     }
+    // If nothing is above `since`, the previous watermark is still the safe
+    // high-water mark for the snapshot (deleted rows must not lower it).
+    this.scannedStamp = scanStamp;
+    this.scannedMsgMax = msgMax > 0 ? msgMax : since;
     const sessTable = this.schema === "v2" ? "session_v2" : "session";
     try {
       for (const r of this.db

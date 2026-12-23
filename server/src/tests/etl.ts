@@ -459,6 +459,11 @@ async function main() {
 
   const src3 = new SourceReader(process.env.OSM_SOURCE_DB!);
   const dirty = src3.changedSessions(watermark);
+  ok(
+    "the watermark reuses the changed-sessions scan",
+    src3.maxMessageTime() === at,
+    `got ${src3.maxMessageTime()} want ${at}`,
+  );
   const incReport = await build(db, { mode: "incremental", sessionIds: dirty });
   src3.close();
   ok(
@@ -611,6 +616,41 @@ async function main() {
     msgCount === 1 && childTurns === 3,
     JSON.stringify({ msg: msgCount, turns: childTurns }),
   );
+  ok(
+    "the rebuilt watermark matches the message-only write",
+    Number(getMeta(current(), "sourceMaxTime")) === at2,
+    `${getMeta(current(), "sourceMaxTime")} vs ${at2}`,
+  );
+
+  // A write between the changed-sessions pass and maxMessageTime invalidates
+  // the cached max: the stamp moved, so the watermark re-reads instead of
+  // recording the stale value and skipping the new write forever.
+  const raceSrc = new SourceReader(process.env.OSM_SOURCE_DB!);
+  raceSrc.changedSessions(at2);
+  const at3 = T0 + 14 * MIN;
+  const w3 = new DatabaseSync(process.env.OSM_SOURCE_DB!);
+  w3.prepare("INSERT INTO session_message VALUES (?,?,?,?,?,?,?)").run(
+    "m_race",
+    "ses_child",
+    "assistant",
+    1002,
+    at3,
+    at3,
+    JSON.stringify({
+      time: { created: at3, completed: at3 + 1000 },
+      model: { id: "model-a", providerID: "demo" },
+      tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+      finish: "stop",
+      content: [],
+    }),
+  );
+  w3.close();
+  ok(
+    "a write after the scan invalidates the cached watermark",
+    raceSrc.maxMessageTime() === at3,
+    `got ${raceSrc.maxMessageTime()} want ${at3}`,
+  );
+  raceSrc.close();
 
   // ---- distribution machinery (S0): indexes and binned quantiles ----
   const toolIdx = current().prepare("SELECT COUNT(*) c FROM sqlite_master WHERE type='index' AND name='tools_turn'").get() as any;
