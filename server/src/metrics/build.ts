@@ -765,7 +765,14 @@ export async function build(
       setMeta(db, "sourceSchema", src.schema);
       setMeta(db, "sourceKind", src.kind);
       setMeta(db, "unit", src.unit);
+      // Capture the stamp *before* reading the watermark. A write racing this
+      // build lands after the stamp and before (or after) the max query, so the
+      // next tick sees a different stamp and scans instead of trusting a max
+      // that may have missed it. Capturing after the max could mark the write
+      // as already covered.
+      const sourceStamp = src.sourceStamp?.() ?? null;
       setMeta(db, "sourceMaxTime", String(src.maxMessageTime()));
+      if (sourceStamp != null) setMeta(db, "sourceStamp", sourceStamp);
       setMeta(db, "materializedAt", String(Date.now()));
       setMeta(db, "bucketMs", String(BUCKET_MS));
       setMeta(db, "etlVersion", String(ETL_VERSION));

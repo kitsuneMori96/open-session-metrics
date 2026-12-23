@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { statSync } from "node:fs";
 
 /** Normalized records read from an OpenCode database (v1 `session/message/part` or v2 `session_v2/session_message`). */
 export interface SrcSession {
@@ -142,6 +143,14 @@ export interface SourceLike {
   patchFileCounts(sessionIds?: Set<string>): Map<string, { files: number; paths: string[] }>;
   maxMessageTime(): number;
   changedSessions(since: number): Set<string>;
+  /**
+   * Cheap fingerprint of the source's on-disk state, for sources backed by one
+   * file (or a small set of sidecars). When it matches what the store recorded
+   * beside `sourceMaxTime`, the source has not been written since the last build
+   * and `changedSessions` (a full scan of `session_message`) can be skipped.
+   * Sources that walk a directory tree need no stamp: their own scan is the check.
+   */
+  sourceStamp?(): string | null;
   close(): void;
 }
 
@@ -312,6 +321,35 @@ export class SourceReader implements SourceLike {
 
   close() {
     this.db.close();
+  }
+
+  /**
+   * Fingerprint of the database file and its sidecars (WAL / rollback journal).
+   * Read-only and constant-time — unlike `changedSessions`, it never touches
+   * `session_message`. `statSync` follows the `opencode.db` symlink and the WAL
+   * sits beside the path SQLite was opened with, so statting `${path}-wal`
+   * reads the same sidecar the writer uses.
+   *
+   * mtime alone is not enough on filesystems with coarse timestamps: size and
+   * change time move on almost every commit, and a same-size rewrite inside one
+   * tick still bumps ctime. Missing sidecars are part of the fingerprint too,
+   * because their creation (first WAL write) or removal (checkpoint) is a change.
+   */
+  sourceStamp(): string | null {
+    try {
+      const parts: string[] = [];
+      for (const suffix of ["", "-wal", "-journal"]) {
+        try {
+          const s = statSync(this.path + suffix);
+          parts.push(`${suffix || "db"}:${s.dev}:${s.ino}:${s.size}:${s.mtimeMs}:${s.ctimeMs}`);
+        } catch {
+          parts.push(`${suffix || "db"}:missing`);
+        }
+      }
+      return parts.join("|");
+    } catch {
+      return null;
+    }
   }
 
   /**

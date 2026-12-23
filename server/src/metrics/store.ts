@@ -4,6 +4,7 @@ import { DATA_DIR, SOURCE_KIND, metricsDbPath, type SourceKind } from "../config
 import { build, type BuildReport } from "./build";
 import { openMetrics, getMeta, getMetaNumber, setMeta, SCHEMA_SIG, ETL_VERSION } from "./schema";
 import { openSource } from "../source-select";
+import type { SourceLike } from "../source";
 
 /**
  * One reader per source.
@@ -150,6 +151,59 @@ export function tickScope(
   return out;
 }
 
+const EMPTY_REPORT = (schema: string, ms = 0): BuildReport => ({
+  mode: "incremental",
+  schema,
+  sessions: 0,
+  turns: 0,
+  tools: 0,
+  parts: 0,
+  events: 0,
+  flow: 0,
+  heat: 0,
+  models: 0,
+  ms,
+});
+
+/**
+ * The body of one incremental tick, against an open store and reader.
+ *
+ * A file-backed source whose on-disk fingerprint still equals the one recorded
+ * with the watermark has not been written since the last build, so the
+ * `changedSessions` scan (a full pass over `session_message` to find rows newer
+ * than the watermark) is skipped entirely. Nothing can have changed, including
+ * message-only updates that leave `session_v2.time_updated` behind.
+ *
+ * A changed stamp still runs the full `changedSessions` query: a write may have
+ * touched `session_message.time_updated` without touching its session row, so
+ * candidate-filtering on `session_v2` alone would lose those sessions.
+ */
+export async function incrementalSync(
+  db: DatabaseSync,
+  kind: SourceKind,
+  src: SourceLike,
+  prevWatermark: number,
+): Promise<BuildReport> {
+  const stamp = src.sourceStamp?.() ?? null;
+  const unchanged =
+    prevWatermark > 0 && stamp != null && getMeta(db, "sourceStamp") === stamp;
+  const touched =
+    prevWatermark > 0 && !unchanged ? src.changedSessions(prevWatermark) : new Set<string>();
+  const known = new Set(
+    (db.prepare("SELECT id FROM sessions").all() as { id: string }[]).map((r) => String(r.id)),
+  );
+  const changed = tickScope(touched, src.sessionIds(), known);
+  if (changed.size === 0) {
+    setMeta(db, "materializedAt", String(Date.now()));
+    // Persist a first/updated stamp even on a cold comparison, so the next
+    // no-op tick can take the fast path. `unchanged` already holds this exact
+    // value when true; re-setting it is one tiny meta row.
+    if (stamp != null) setMeta(db, "sourceStamp", stamp);
+    return EMPTY_REPORT(getMeta(db, "sourceSchema") ?? "v2");
+  }
+  return await build(db, { mode: "incremental", sessionIds: changed, kind, reader: src });
+}
+
 async function incrementalRebuild(kind: SourceKind): Promise<BuildReport> {
   const db = current(kind);
   const prevWatermark = getMetaNumber(db, "sourceMaxTime");
@@ -157,28 +211,7 @@ async function incrementalRebuild(kind: SourceKind): Promise<BuildReport> {
   // reads it back, so its snapshot of the transcript is one instant.
   const src = openSource(kind);
   try {
-    const touched = prevWatermark > 0 ? src.changedSessions(prevWatermark) : new Set<string>();
-    const known = new Set(
-      (db.prepare("SELECT id FROM sessions").all() as { id: string }[]).map((r) => String(r.id)),
-    );
-    const changed = tickScope(touched, src.sessionIds(), known);
-    if (changed.size === 0) {
-      setMeta(db, "materializedAt", String(Date.now()));
-      return {
-        mode: "incremental",
-        schema: getMeta(db, "sourceSchema") ?? "v2",
-        sessions: 0,
-        turns: 0,
-        tools: 0,
-        parts: 0,
-        events: 0,
-        flow: 0,
-        heat: 0,
-        models: 0,
-        ms: 0,
-      };
-    }
-    return await build(db, { mode: "incremental", sessionIds: changed, kind, reader: src });
+    return await incrementalSync(db, kind, src, prevWatermark);
   } finally {
     src.close();
   }

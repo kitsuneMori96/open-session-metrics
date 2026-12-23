@@ -510,8 +510,110 @@ async function main() {
   );
   ok("the tail window leaves no duplicate turns", rows("SELECT COUNT(*) c FROM turns")[0].c === turnsBefore);
 
+  // ---- source stamp: an idle tick must not walk session_message ----
+  //
+  // The store records a cheap stat fingerprint beside the watermark. Matching
+  // stamp + watermark means the source file was not written since the last build,
+  // so `changedSessions` (the full pass over session_message) is not called at all.
+  const { incrementalSync, rebuild } = await import("../metrics/store");
+  const { getMeta } = await import("../metrics/schema");
+  const stampDb = new DatabaseSync(":memory:");
+  stampDb.exec(`
+    CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+    CREATE TABLE sessions (id TEXT PRIMARY KEY);
+    INSERT INTO meta VALUES ('sourceMaxTime', '100'), ('sourceStamp', 'stamp-a'), ('sourceSchema', 'v2');
+  `);
+  let stamp = "stamp-a";
+  let scans = 0;
+  const stubSource = {
+    kind: "opencode",
+    path: "memory",
+    unit: "usd",
+    schema: "v2",
+    sessions: () => [],
+    sessionIds: () => [],
+    turns: () => [],
+    events: () => [],
+    patchFileCounts: () => new Map(),
+    maxMessageTime: () => 100,
+    changedSessions: () => {
+      scans++;
+      return new Set<string>();
+    },
+    sourceStamp: () => stamp,
+    close: () => {},
+  };
+  await incrementalSync(stampDb, "opencode", stubSource as any, 100);
+  ok("unchanged source stamp skips changedSessions", scans === 0, `scans=${scans}`);
+  stamp = "stamp-b";
+  await incrementalSync(stampDb, "opencode", stubSource as any, 100);
+  ok("a changed source stamp runs changedSessions", scans === 1, `scans=${scans}`);
+  ok("the store keeps the newest stamp", getMeta(stampDb, "sourceStamp") === "stamp-b");
+  stampDb.close();
+
+  // End-to-end: rebuild() takes the same fast path against the real source file.
+  const idle = await rebuild("opencode");
+  ok(
+    "an unchanged source rebuilds zero sessions",
+    idle.mode === "incremental" && idle.sessions === 0,
+    JSON.stringify(idle),
+  );
+  // `rebuild` reopens the store when its file identity settles after the first
+  // write, so go through `current()` rather than the handle from the full build.
+  const mdb = current();
+  ok("the store recorded the source stamp", !!getMeta(mdb, "sourceStamp"));
+
+  // A message-only write (session_v2.time_updated stays unchanged) must still
+  // be picked up: the stamp changed, so the scan runs and finds the session.
+  const at2 = T0 + 13 * MIN;
+  const w2 = new DatabaseSync(process.env.OSM_SOURCE_DB!);
+  const childUpdatedBefore = (
+    w2.prepare("SELECT time_updated FROM session_v2 WHERE id='ses_child'").get() as any
+  ).time_updated;
+  w2.prepare("INSERT INTO session_message VALUES (?,?,?,?,?,?,?)").run(
+    "m_msgonly",
+    "ses_child",
+    "assistant",
+    1001,
+    at2,
+    at2,
+    JSON.stringify({
+      time: { created: at2, completed: at2 + 5000 },
+      model: { id: "model-a", providerID: "demo" },
+      tokens: { input: 111, output: 222, reasoning: 0, cache: { read: 0, write: 0 } },
+      finish: "stop",
+      content: [{ type: "text", text: "only-message" }],
+    }),
+  );
+  w2.close();
+  const msgOnly = await rebuild("opencode");
+  ok(
+    "a message-only write is still picked up incrementally",
+    msgOnly.mode === "incremental" && msgOnly.sessions === 1,
+    JSON.stringify(msgOnly),
+  );
+  const afterSrc = new DatabaseSync(process.env.OSM_SOURCE_DB!, { readOnly: true });
+  const childUpdatedAfter = (
+    afterSrc.prepare("SELECT time_updated FROM session_v2 WHERE id='ses_child'").get() as any
+  ).time_updated;
+  afterSrc.close();
+  ok(
+    "the session row's own timestamp did not change",
+    childUpdatedAfter === childUpdatedBefore,
+    `${childUpdatedBefore} vs ${childUpdatedAfter}`,
+  );
+  const msgCount = (current().prepare("SELECT COUNT(*) c FROM turns WHERE id='m_msgonly'").get() as any).c;
+  const childTurns = (
+    current().prepare("SELECT turns FROM sessions WHERE id='ses_child'").get() as any
+  ).turns;
+  ok(
+    "the message-only turn is materialized",
+    msgCount === 1 && childTurns === 3,
+    JSON.stringify({ msg: msgCount, turns: childTurns }),
+  );
+
   // ---- distribution machinery (S0): indexes and binned quantiles ----
-  const toolIdx = one("SELECT COUNT(*) c FROM sqlite_master WHERE type='index' AND name='tools_turn'");
+  const toolIdx = current().prepare("SELECT COUNT(*) c FROM sqlite_master WHERE type='index' AND name='tools_turn'").get() as any;
   ok("tools are indexed by turn, so a time-filtered join never scans the tool table", toolIdx.c === 1);
 
   const { ladder, histogramOf, quantile, mergeHistograms, histogramCount } =
